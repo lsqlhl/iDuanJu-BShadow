@@ -116,6 +116,15 @@ public struct DjmodPlugin: Identifiable {
     /// ES5 脚本源码（须导出 categories/catalogPage/search/detail/resolveMedia）。
     public let script: String
     public let rawManifest: [String: Any]
+
+    public init(id: String, name: String, filename: String?, hosts: [String], script: String, rawManifest: [String: Any]) {
+        self.id = id
+        self.name = name
+        self.filename = filename
+        self.hosts = hosts
+        self.script = script
+        self.rawManifest = rawManifest
+    }
 }
 
 // MARK: - 解码器

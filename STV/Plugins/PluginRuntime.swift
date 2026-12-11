@@ -381,7 +381,7 @@ final class PluginHostContext: @unchecked Sendable {
     }
 }
 
-private let idjHostCallback: idj_host_fn = { opaque, name, args, isErr in
+let idjHostCallback: idj_host_fn = { opaque, name, args, isErr in
     guard let opaque, let name else { return nil }
     let ctx = Unmanaged<PluginHostContext>.fromOpaque(opaque).takeUnretainedValue()
     switch ctx.handle(String(cString: name), args.map { String(cString: $0) } ?? "null") {

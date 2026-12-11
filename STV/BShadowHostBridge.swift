@@ -189,6 +189,7 @@ struct BShadowSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                DjmodRuntimeSection()
                 Section("说明") {
                     Text("弹幕源默认服务：danmu.336318.xyz（B 同款 dandanplay 兼容服务），可替换为任意兼容服务器。")
                     Text("画质增强着色器内置于影子模块，经 SHA-256 校验后启用。")
