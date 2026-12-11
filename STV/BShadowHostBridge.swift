@@ -144,7 +144,7 @@ struct BShadowSettingsView: View {
         Form {
             Section("B 影子功能（完全隔离实验区）") {
                 Toggle("启用影子功能总开关", isOn: $master)
-                    .onChange(of: master) { _, newValue in
+                    .onChange(of: master) { newValue in
                         BShadowGate.shared.isMasterEnabled = newValue
                     }
                 if master {
@@ -156,27 +156,27 @@ struct BShadowSettingsView: View {
             if master {
                 Section("播放体验") {
                     Toggle("弹幕增强源（dandanplay 兼容）", isOn: $danmakuOn)
-                        .onChange(of: danmakuOn) { _, n in BShadowGate.shared.setEnabled(n, for: "danmakuSource") }
+                        .onChange(of: danmakuOn) { n in BShadowGate.shared.setEnabled(n, for: "danmakuSource") }
                     Toggle("画质增强着色器（Anime4K/FSRCNNX/RAVU）", isOn: $enhanceOn)
-                        .onChange(of: enhanceOn) { _, n in BShadowGate.shared.setEnabled(n, for: "enhancement") }
+                        .onChange(of: enhanceOn) { n in BShadowGate.shared.setEnabled(n, for: "enhancement") }
                 }
                 Section("媒体与同步") {
                     Toggle("Emby 服务器对接", isOn: $embyOn)
-                        .onChange(of: embyOn) { _, n in BShadowGate.shared.setEnabled(n, for: "emby") }
+                        .onChange(of: embyOn) { n in BShadowGate.shared.setEnabled(n, for: "emby") }
                     Toggle("预约追更", isOn: $reserveOn)
-                        .onChange(of: reserveOn) { _, n in BShadowGate.shared.setEnabled(n, for: "reservations") }
+                        .onChange(of: reserveOn) { n in BShadowGate.shared.setEnabled(n, for: "reservations") }
                     Toggle("下载管理", isOn: $downloadsOn)
-                        .onChange(of: downloadsOn) { _, n in BShadowGate.shared.setEnabled(n, for: "downloads") }
+                        .onChange(of: downloadsOn) { n in BShadowGate.shared.setEnabled(n, for: "downloads") }
                 }
                 Section("记录与安全") {
                     Toggle("观看统计（本地）", isOn: $statsOn)
-                        .onChange(of: statsOn) { _, n in BShadowGate.shared.setEnabled(n, for: "watchStats") }
+                        .onChange(of: statsOn) { n in BShadowGate.shared.setEnabled(n, for: "watchStats") }
                     Toggle("成人内容 PIN 门", isOn: $gateOn)
-                        .onChange(of: gateOn) { _, n in BShadowGate.shared.setEnabled(n, for: "adultGate") }
+                        .onChange(of: gateOn) { n in BShadowGate.shared.setEnabled(n, for: "adultGate") }
                 }
                 Section("AI 语音") {
                     Toggle("小智 AI 语音助手", isOn: $xiaozhiOn)
-                        .onChange(of: xiaozhiOn) { _, n in BShadowGate.shared.setEnabled(n, for: "xiaozhi") }
+                        .onChange(of: xiaozhiOn) { n in BShadowGate.shared.setEnabled(n, for: "xiaozhi") }
                     if xiaozhiOn {
                         Text("需在宿主侧注入 Opus 编解码实现后方可通话。")
                             .font(.footnote)
