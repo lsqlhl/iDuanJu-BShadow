@@ -67,7 +67,8 @@ public struct EmbyItemsResponse: Decodable {
 public struct EmbyItem: Decodable, Identifiable {
     public let Id: String
     public let Name: String
-    public let Type: String                 // Series / Season / Episode / Movie / Folder / CollectionFolder
+    /// Emby 返回字段名 "Type"（Series/Season/Episode/Movie/Folder/CollectionFolder）。
+    public let itemType: String
     public let ServerId: String?
     public let SeriesName: String?
     public let ProductionYear: Int?
@@ -76,6 +77,13 @@ public struct EmbyItem: Decodable, Identifiable {
     public let UserData: EmbyUserData?
     public let ImageTags: [String: String]?
     public let MediaSources: [EmbyMediaSource]?
+
+    public var id: String { Id }
+
+    enum CodingKeys: String, CodingKey {
+        case Id, Name, ServerId, SeriesName, ProductionYear, Overview, ChildCount, UserData, ImageTags, MediaSources
+        case itemType = "Type"
+    }
 
     public var posterURLPath: String? {
         guard let tag = ImageTags?["Primary"] else { return nil }
@@ -98,11 +106,17 @@ public struct EmbyMediaSource: Decodable {
 
 public struct EmbyMediaStream: Decodable {
     public let Index: Int
-    public let Type: String           // Video / Audio / Subtitle
+    /// Emby 返回字段名 "Type"（Video/Audio/Subtitle）。
+    public let streamType: String
     public let Language: String?
     public let DisplayTitle: String?
     public let IsExternal: Bool?
     public let Codec: String?
+
+    enum CodingKeys: String, CodingKey {
+        case Index, Language, DisplayTitle, IsExternal, Codec
+        case streamType = "Type"
+    }
 }
 
 // MARK: - 播放

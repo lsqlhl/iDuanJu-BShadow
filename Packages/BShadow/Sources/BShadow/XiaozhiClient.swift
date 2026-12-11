@@ -56,7 +56,12 @@ public final class XiaozhiClient: NSObject {
     // MARK: - 连接
 
     public func connect() async throws {
-        let config = otaConfig ?? (try await fetchOtaConfig())
+        let config: XiaozhiOtaConfig
+        if let existing = otaConfig {
+            config = existing
+        } else {
+            config = try await fetchOtaConfig()
+        }
         guard let endpoint = config.resolvedURL, let url = URL(string: endpoint) else {
             throw XiaozhiError.noWebSocketConfig
         }
@@ -86,16 +91,16 @@ public final class XiaozhiClient: NSObject {
     /// 开始拾音（宿主持续喂 PCM 走 feedMicFrame）。
     public func startListening(mode: String = "auto") {
         state = .listening
-        try? sendJSON(["type": "listen", "state": "start", "mode": mode])
+        sendJSONNoThrow(["type": "listen", "state": "start", "mode": mode])
     }
 
     public func stopListening() {
-        try? sendJSON(["type": "listen", "state": "stop"])
+        sendJSONNoThrow(["type": "listen", "state": "stop"])
     }
 
     /// 打断 TTS。
     public func abort() {
-        try? sendJSON(["type": "abort"])
+        sendJSONNoThrow(["type": "abort"])
     }
 
     /// 麦克风帧：PCM → 编码 → 上行（音频二进制帧）。
@@ -103,15 +108,22 @@ public final class XiaozhiClient: NSObject {
         guard state == .listening else { return }
         guard let codec else { return }   // 无 codec 时静默丢弃，不崩
         guard let opus = try? codec.encode(pcm: pcm) else { return }
-        ws?.send(.data(opus), completionHandler: nil)
+        ws?.send(.data(opus), completionHandler: { _ in })
     }
 
     // MARK: - 收发内部
 
+    private func sendJSONNoThrow(_ body: [String: Any]) {
+        guard let ws else { return }
+        guard JSONSerialization.isValidJSONObject(body),
+              let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        ws.send(.data(data), completionHandler: { _ in })
+    }
+
     private func sendJSON<T: Encodable>(_ body: T) throws {
         guard let ws else { throw XiaozhiError.notConnected }
         let data = try JSONEncoder().encode(body)
-        ws.send(.data(data), completionHandler: nil)
+        ws.send(.data(data), completionHandler: { _ in })
     }
 
     private func receiveLoop() {
@@ -210,7 +222,7 @@ public final class XiaozhiClient: NSObject {
         let body: [String: Any] = ["type": "mcp", "payload": ["jsonrpc": "2.0", "id": id ?? 0, "result": result]]
         if let data = try? JSONSerialization.data(withJSONObject: body),
            let text = String(data: data, encoding: .utf8) {
-            ws.send(.string(text), completionHandler: nil)
+            ws.send(.string(text), completionHandler: { _ in })
         }
     }
 }

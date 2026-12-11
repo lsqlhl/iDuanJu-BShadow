@@ -135,7 +135,7 @@ final class BShadowTests: XCTestCase {
         """
         let resp = try JSONDecoder().decode(EmbyItemsResponse.self, from: Data(json.utf8))
         let item = try XCTUnwrap(resp.Items.first)
-        XCTAssertEqual(item.Type, "Series")
+        XCTAssertEqual(item.itemType, "Series")
         XCTAssertEqual(item.posterURLPath, "/Items/i1/Images/Primary?tag=tag1&maxWidth=400")
     }
 

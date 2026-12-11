@@ -51,11 +51,11 @@ enum Gzip {
         if flg & 0x02 != 0 { offset += 2 }         // FHCRC
         guard offset < b.count else { throw DjmodError.notGzip }
         let deflate = data.subdata(in: offset ..< data.count - 8)   // 去 CRC32+ISIZE 尾
-        return try deflate.decompressed(using: .zlib)
+        return try (deflate as NSData).decompressed(using: .zlib) as Data
     }
 
     static func compress(_ data: Data) -> Data {
-        let body = (try? data.compressed(using: .zlib)) ?? data
+        let body = ((try? (data as NSData).compressed(using: .zlib)) as Data?) ?? data
         // 写最小 gzip 头（mtime=0，无额外字段）+ CRC32 + ISIZE。
         var out = Data([0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0x00, 0xff])
         out.append(body)
@@ -107,7 +107,7 @@ public enum DjmodError: LocalizedError {
 
 // MARK: - 插件定义
 
-public struct DjmodPlugin: Identifiable, Equatable {
+public struct DjmodPlugin: Identifiable {
     public let id: String          // 插件 code（如 HG66）或文件名
     public let name: String
     public let filename: String?

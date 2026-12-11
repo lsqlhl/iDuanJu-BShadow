@@ -68,6 +68,12 @@ public final class DownloadItem: Identifiable {
     var lastBytes: Int64 = 0
     var lastAt = Date()
 
+    init(title: String, url: URL, destinationURL: URL) {
+        self.title = title
+        self.url = url
+        self.destinationURL = destinationURL
+    }
+
     func update(_ p: DownloadProgress) { progress = p }
     func setState(_ s: DownloadItemState) { state = s }
 }

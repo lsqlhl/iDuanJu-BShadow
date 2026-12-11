@@ -15,7 +15,7 @@ public final class DjmodHandle {
     public let market = DjmodMarketClient()
 
     /// 是否已注入 masterKey。
-    public var isReady: Bool { decoder.djmodKeyAvailable }
+    public var isReady: Bool { decoder.djmodKey != nil }
 
     public func setMasterKey(base64: String) { decoder.setMasterKey(base64: base64) }
     public func setMasterKey(hex: String) { decoder.setMasterKey(hex: hex) }
