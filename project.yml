@@ -68,7 +68,7 @@ targets:
     info:
       path: STV/Info.plist
       properties:
-        CFBundleDisplayName: i短剧
+        CFBundleDisplayName: 剧影
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIFileSharingEnabled: true
