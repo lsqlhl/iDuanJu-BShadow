@@ -48,7 +48,7 @@ public final class BShadowGate {
 
     private let defaults: UserDefaults
     private let masterKey = "bshadow.master.enabled"
-    private(set) var features: [BShadowFeature] = []
+    public private(set) var features: [BShadowFeature] = []
     private weak var host: BShadowHost?
 
     public init(defaults: UserDefaults = .standard) {
