@@ -41,6 +41,7 @@ struct ProfileView: View {
                         VStack(alignment: .leading, spacing: 22) {
                             ProfileAppearanceSection()
                             ProfileLinks(refreshTick: refreshTick)
+                            bShadowSection
                             updateSection
                             backupAndMaintenance
                             versionFooter
@@ -56,6 +57,7 @@ struct ProfileView: View {
                         ProfileLibrary()
                         ProfileAppearanceSection()
                         ProfileLinks(refreshTick: refreshTick)
+                        bShadowSection
                         updateSection
                         backupAndMaintenance
                         versionFooter
@@ -114,6 +116,16 @@ struct ProfileView: View {
             ) {
                 showUpdateMirror = true
             }
+        }
+    }
+
+    @ViewBuilder private var bShadowSection: some View {
+        DSSection(
+            "B 影子功能",
+            footer: "逆向自另一款影视 App 的独立实验功能集：完全隔离运行，总开关关闭时与原版行为一致，随时可关或整体删除。",
+            separatorInset: 58
+        ) {
+            DSLinkRow("实验室 · 影子功能", route: Route.bshadow, icon: "sparkles", value: BShadowHostBridge.shadowBadge)
         }
     }
 

@@ -52,9 +52,15 @@ enum BShadowHostBridge {
         BShadowGate.bootstrap(host: hostInstance)
     }
 
-    /// 设置页入口是否可见（总开关开启才显示「实验室 · B 影子功能」）。
-    static var settingsEntryVisible: Bool {
-        BShadowGate.shared.isMasterEnabled
+    /// 设置页入口常驻可见（总开关在页面内开启——避免"入口随开关消失"的鸡生蛋问题）。
+    static var settingsEntryVisible: Bool { true }
+
+    /// 设置页角标：显示已启用子功能数量。
+    static var shadowBadge: String {
+        let gate = BShadowGate.shared
+        guard gate.isMasterEnabled else { return "未开启" }
+        let on = gate.features.filter { gate.isEnabled($0.id) }.count
+        return on > 0 ? "已启用 \(on) 项" : "总开关已开"
     }
 
     /// 弹幕源句柄（宿主播放器在需要弹幕时查询；未安装返回 nil）。

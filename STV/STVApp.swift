@@ -7,6 +7,7 @@ struct STVApp: App {
     @ObservedObject private var statusBar = StatusBarGate.shared
     init() {
         CFSolver.install()
+        BShadowHostBridge.prepare()
         // Load plugin / 采集站 indexes & theme before anything reads `Sites.all`, `SourceGate`, or `STVTheme`.
         MainActor.assumeIsolated { _ = AppThemeStore.shared; _ = CMSStore.shared; _ = PluginStore.shared }
     }
