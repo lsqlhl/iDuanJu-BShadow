@@ -101,6 +101,23 @@ final class BShadowTests: XCTestCase {
         XCTAssertEqual(verified.filter { $0.ok }.count, verified.count, "全部内置着色器必须通过 SHA-256 校验")
     }
 
+    func testEnhancementHandleSelection() {
+        let defaults = freshDefaults()
+        defaults.removeObject(forKey: "bshadow.enhancement.selected")
+        let handle = EnhancementHandle(shaders: ShaderCatalog.allShaders())
+        XCTAssertEqual(handle.selectedIDs.count, ShaderCatalog.allShaders().count, "默认全选")
+        if let first = ShaderCatalog.allShaders().first {
+            handle.selectedIDs = [first.id]
+            XCTAssertEqual(handle.selectedIDs, [first.id])
+            let value = handle.mpvShaderOptionValue()
+            XCTAssertNotNil(value)
+            XCTAssertTrue(value?.contains(first.id) ?? false)
+        }
+        handle.selectedIDs = ["不存在的着色器"]
+        XCTAssertEqual(handle.selectedIDs.count, 0, "无效 id 必须被过滤")
+        XCTAssertNil(handle.mpvShaderOptionValue())
+    }
+
     // MARK: - Emby
 
     func testEmbyAuthDecoding() throws {

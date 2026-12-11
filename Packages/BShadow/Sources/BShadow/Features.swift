@@ -65,6 +65,28 @@ public final class EnhancementHandle {
 
     /// 按文件名取着色器 bundle URL，宿主传给 MPVKit 的 glsl-shaders。
     public func shaderURL(_ id: String) -> URL? { ShaderCatalog.shaderURL(id) }
+
+    /// 用户选择启用的着色器集合（UserDefaults 驱动；默认全部启用）。
+    public var selectedIDs: [String] {
+        get {
+            let defaults = UserDefaults.standard
+            guard let saved = defaults.stringArray(forKey: "bshadow.enhancement.selected") else {
+                return shaders.map(\.id)
+            }
+            let valid = Set(shaders.map(\.id))
+            return saved.filter { valid.contains($0) }
+        }
+        set {
+            UserDefaults.standard.set(Array(Set(newValue)), forKey: "bshadow.enhancement.selected")
+        }
+    }
+
+    /// 组好的 mpv glsl-shaders 值（":" 分隔路径）；未选择任何着色器时返回 nil。
+    public func mpvShaderOptionValue() -> String? {
+        let paths = selectedIDs.compactMap { shaderURL($0)?.path }
+        guard !paths.isEmpty else { return nil }
+        return paths.joined(separator: ":")
+    }
 }
 
 public final class EnhancementFeature: BShadowFeature {
