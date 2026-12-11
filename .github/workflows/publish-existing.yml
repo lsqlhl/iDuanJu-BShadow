@@ -87,7 +87,7 @@ jobs:
           with zipfile.ZipFile(ipa) as archive:
               assert archive.testzip() is None
               info = plistlib.loads(archive.read('Payload/STV.app/Info.plist'))
-              assert info['CFBundleIdentifier'] == 'com.local.STV'
+              assert info['CFBundleIdentifier'] == 'com.yg.iduanju'
               assert 'iPhoneOS' in info['CFBundleSupportedPlatforms']
               assert archive.getinfo('Payload/STV.app/STV').file_size > 0
           version, build = info['CFBundleShortVersionString'], info['CFBundleVersion']

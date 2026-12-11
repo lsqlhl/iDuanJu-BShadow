@@ -17,7 +17,7 @@ final class WebDAVSync: ObservableObject {
     private static let autoKey = "stv.webdav.auto"
     private static let lastAtKey = "stv.webdav.lastAt"
     private static let lastStatusKey = "stv.webdav.lastStatus"
-    private static let keychainService = "com.local.STV.webdav"
+    private static let keychainService = "com.yg.iduanju.webdav"
     private static let keychainAccount = "password"
 
     @Published var serverURL: String

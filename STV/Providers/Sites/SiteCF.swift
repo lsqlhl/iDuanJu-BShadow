@@ -135,7 +135,7 @@ enum CFCookies {
 enum SiteLog {
     private static let lock = NSLock()
     private static var lines: [String] = load()
-    private static let logger = Logger(subsystem: "com.local.STV", category: "sites")
+    private static let logger = Logger(subsystem: "com.yg.iduanju", category: "sites")
     private static var file: URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("site-log.txt")
     }

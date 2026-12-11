@@ -99,7 +99,7 @@ jobs:
           with zipfile.ZipFile(ipa) as archive:
               assert archive.testzip() is None, 'Corrupt IPA'
               info = plistlib.loads(archive.read('Payload/STV.app/Info.plist'))
-              assert info['CFBundleIdentifier'] == 'com.local.STV'
+              assert info['CFBundleIdentifier'] == 'com.yg.iduanju'
               assert info['CFBundleShortVersionString'] == tag_version, (
                   f"IPA version {info['CFBundleShortVersionString']} != tag version {tag_version}"
               )

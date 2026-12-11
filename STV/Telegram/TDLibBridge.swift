@@ -9,7 +9,7 @@ import Security
 /// hold a value we keep it in a protected file under Application Support instead, so the TDLib database key
 /// (and therefore the login session) survives app restarts either way.
 enum Keychain {
-    static let service = "com.local.STV.tdlib"
+    static let service = "com.yg.iduanju.tdlib"
     /// Tests point this at a temp dir.
     nonisolated(unsafe) static var fallbackDir: URL = {
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("tdlib-secure", isDirectory: true)
