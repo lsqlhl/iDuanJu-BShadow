@@ -15,6 +15,8 @@
 //
 
 import Foundation
+import CQuickJS
+import BShadow
 
 // MARK: - djmod prelude（同步 host shim）
 
