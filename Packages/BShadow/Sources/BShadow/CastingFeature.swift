@@ -59,24 +59,12 @@ public final class AirPlayDiscoverer {
     private func handle(_ results: Set<NWBrowser.Result>) {
         var out: [AirPlayDevice] = []
         for r in results {
-            // Bonjour 服务端点的 port 需 resolve 后才有；发现层以名称/主机为准。
-            var name: String?
-            var host: String?
-            var port: Int?
-            switch r.endpoint {
-            case .service(let n, _, _, _):
-                name = n
-            case .hostName(let h, let p):
-                name = h
-                host = h
-                port = Int(p.rawValue)
-            default:
-                break
-            }
-            guard let n = name else { continue }
+            // Bonjour 服务端点的 host/port 需 resolve 后才有；发现层以服务名为主键。
+            guard case let .service(name, type, domain, _) = r.endpoint else { continue }
             // TXT 记录（deviceid/model/features）解析留待传输栈阶段，
-            // 用底层 dns_sd 或 NWConnection 后再补——避免 NWBrowser 元数据 API 的版本差异。
-            out.append(AirPlayDevice(id: n, name: n, host: host, port: port ?? 0,
+            // 用底层 dns_sd 或 NWConnection resolve 后再补——避免元数据 API 的版本差异。
+            _ = (type, domain)
+            out.append(AirPlayDevice(id: name, name: name, host: nil, port: 0,
                                      deviceId: nil, model: nil, features: nil, pi: nil))
         }
         DispatchQueue.main.async { [weak self] in

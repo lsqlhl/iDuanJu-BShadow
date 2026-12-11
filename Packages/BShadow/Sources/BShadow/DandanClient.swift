@@ -69,15 +69,15 @@ public final class DandanClient {
     // MARK: - API
 
     /// 文件名匹配弹幕集。
-    public func match(_ request: DandanMatchRequest) async throws -> DandanMatchResponse {
+    public func match(_ body: DandanMatchRequest) async throws -> DandanMatchResponse {
         let req = try request(path: "api/v2/match")
-        return try await sendJSON(req, body: request)
+        return try await sendJSON(req, body: body)
     }
 
     /// 按番剧名 + 集名搜索（B 实际使用的路径）。
-    public func searchEpisodes(_ request: DandanSearchRequest) async throws -> DandanSearchResponse {
+    public func searchEpisodes(_ body: DandanSearchRequest) async throws -> DandanSearchResponse {
         let req = try request(path: "api/v2/search/episodes")
-        return try await sendJSON(req, body: request)
+        return try await sendJSON(req, body: body)
     }
 
     /// 拉取弹幕（withRelated=true 会合并同内容的关联集）。
