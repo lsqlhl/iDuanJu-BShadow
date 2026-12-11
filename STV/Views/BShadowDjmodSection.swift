@@ -49,7 +49,7 @@ struct DjmodRuntimeSection: View {
             SecureField("粘贴 djmod-lab 解出的 masterKey（hex 或 base64）", text: $masterKeyInput)
                 .textFieldStyle(.roundedBorder)
             Button(keyApplied ? "更新 masterKey" : "注入 masterKey") {
-                guard let handle = BShadowHostBridge.djmodCompat?.handle else { return }
+                guard let handle = BShadowHostBridge.djmodCompat else { return }
                 let raw = masterKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !raw.isEmpty else { return }
                 if raw.allSatisfy({ ($0.isHexDigit && !$0.isLetter) || "abcdefABCDEF".contains($0) }), raw.count >= 40 {
@@ -81,7 +81,7 @@ struct DjmodRuntimeSection: View {
         installing = true
         defer { installing = false }
         progress = "拉取市场目录…"
-        guard let handle = BShadowHostBridge.djmodCompat?.handle, handle.isReady else {
+        guard let handle = BShadowHostBridge.djmodCompat, handle.isReady else {
             progress = "masterKey 未注入"
             return
         }
