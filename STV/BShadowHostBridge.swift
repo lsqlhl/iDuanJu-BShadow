@@ -112,6 +112,20 @@ enum BShadowHostBridge {
               BShadowGate.shared.isEnabled("downloads") else { return nil }
         return (BShadowGate.shared.feature(id: "downloads") as? DownloadsFeature)?.handle
     }
+
+    /// djmod 兼容层句柄（未安装返回 nil）。
+    static var djmodCompat: DjmodHandle? {
+        guard BShadowGate.shared.isMasterEnabled,
+              BShadowGate.shared.isEnabled("djmodCompat") else { return nil }
+        return (BShadowGate.shared.feature(id: "djmodCompat") as? DjmodCompatFeature)?.handle
+    }
+
+    /// 投屏发现层（未安装返回 nil）。
+    static var casting: CastingFeature? {
+        guard BShadowGate.shared.isMasterEnabled,
+              BShadowGate.shared.isEnabled("casting") else { return nil }
+        return BShadowGate.shared.feature(id: "casting") as? CastingFeature
+    }
 }
 
 /// 设置页挂接视图：设置页加一行 NavigationLink 指向此视图即可。

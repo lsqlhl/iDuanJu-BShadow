@@ -110,7 +110,9 @@ extension BShadowGate {
             AdultGateFeature(),
             ReservationFeature(),
             XiaozhiFeature(),
-            DownloadsFeature()
+            DownloadsFeature(),
+            CastingFeature(),
+            DjmodCompatFeature()
         ], host: host)
         return gate
     }

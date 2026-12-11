@@ -4,6 +4,7 @@
 //
 
 import XCTest
+import CryptoKit
 @testable import BShadow
 
 final class BShadowTests: XCTestCase {
@@ -192,6 +193,50 @@ final class BShadowTests: XCTestCase {
         XCTAssertEqual(handle.items.first { $0.id == "d2" }?.lastSeenEpisode, 10, "无新集不更新")
         handle.remove(id: "d1")
         XCTAssertEqual(handle.items.count, 1)
+    }
+
+    // MARK: - djmod 兼容层
+
+    func testGzipRoundtrip() throws {
+        let original = Data("{\"manifest\":{\"hosts\":[\"a.com\"]},\"script\":\"function search(){return []}\"}".utf8)
+        let packed = Gzip.compress(original)
+        let unpacked = try Gzip.decompress(packed)
+        XCTAssertEqual(unpacked, original)
+    }
+
+    func testDjmodDecryptRoundtrip() throws {
+        // 按已破译格式构造 DJM1 样例：密钥链 SHA256(masterKey ‖ "djmod:v1")。
+        let masterKey = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        let key = Data(SHA256.hash(data: masterKey + Data("djmod:v1".utf8)))
+        let manifest: [String: Any] = ["hosts": ["api.example.com"], "name": "回环测试"]
+        let script = "function categories(){return []}\nfunction search(){return []}"
+        let obj: [String: Any] = ["manifest": manifest, "script": script]
+        let json = try JSONSerialization.data(withJSONObject: obj)
+        let plain = Gzip.compress(json)
+
+        let magic = Data("DJM1".utf8)
+        let nonce = Data((0..<12).map { _ in UInt8.random(in: 0...255) })
+        let box = try AES.GCM.seal(plain, using: SymmetricKey(data: key), authenticating: magic)
+        let payload = magic + nonce + box.ciphertext + box.tag
+
+        let decoder = DjmodDecoder()
+        XCTAssertThrowsError(try decoder.decode(payload)) { err in
+            XCTAssertEqual((err as? DjmodError)?.errorDescription, DjmodError.noMasterKey.errorDescription)
+        }
+        decoder.setMasterKey(masterKey)
+        let plugin = try decoder.decode(payload, fallbackName: "T001")
+        XCTAssertEqual(plugin.id, "T001")
+        XCTAssertEqual(plugin.name, "回环测试")
+        XCTAssertEqual(plugin.hosts, ["api.example.com"])
+        XCTAssertTrue(plugin.script.contains("function search"))
+    }
+
+    func testDjmodRejectsBadMagic() {
+        let decoder = DjmodDecoder()
+        decoder.setMasterKey(Data(repeating: 1, count: 32))
+        XCTAssertThrowsError(try decoder.decode(Data("NOPE-xxxxxx-xxxxxxxxxxxxxxxx".utf8))) { err in
+            XCTAssertEqual((err as? DjmodError)?.errorDescription, DjmodError.badMagic.errorDescription)
+        }
     }
 }
 
