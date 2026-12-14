@@ -197,30 +197,33 @@ final class DjmodRuntime: ObservableObject {
 
     private var instances: [String: DjmodInstance] = [:]
 
-    // 分类缓存 + 已安装快照（nonisolated：SiteKit.all 可能在任意线程调用）
-    private static let stateLock = NSLock()
-    private static var categoryCache: [String: [(id: String, name: String)]] = [:]
-    private static var installedCodes: [String] = []
-
-    /// SiteKit.all 用：已安装 djmod 源的 DramaSource 列表（线程安全、无 MainActor 依赖）。
+    // 分类缓存 + 已安装快照（nonisolated 存储：SiteKit.all 可能在任意线程调用）
     nonisolated static func installedSources() -> [DramaSource] {
-        stateLock.lock(); defer { stateLock.unlock() }
-        return installedCodes.map { DramaSource.djmod($0) }
+        StateBox.lock.lock(); defer { StateBox.lock.unlock() }
+        return StateBox.installedCodes.map { DramaSource.djmod($0) }
     }
 
     nonisolated static func cachedCategories(_ code: String) -> [(id: String, name: String)] {
-        stateLock.lock(); defer { stateLock.unlock() }
-        return categoryCache[code] ?? []
+        StateBox.lock.lock(); defer { StateBox.lock.unlock() }
+        return StateBox.categoryCache[code] ?? []
     }
 
     nonisolated static func cacheCategories(_ code: String, _ cats: [(id: String, name: String)]) {
-        stateLock.lock(); defer { stateLock.unlock() }
-        categoryCache[code] = cats
+        StateBox.lock.lock(); defer { StateBox.lock.unlock() }
+        StateBox.categoryCache[code] = cats
     }
 
     nonisolated static func isInstalled(_ code: String) -> Bool {
-        stateLock.lock(); defer { stateLock.unlock() }
-        return installedCodes.contains(code)
+        StateBox.lock.lock(); defer { StateBox.lock.unlock() }
+        return StateBox.installedCodes.contains(code)
+    }
+
+    /// 非 actor 隔离的全局状态容器（DjmodRuntime 是 @MainActor，但其快照必须跨线程可读）。
+    private enum StateBox {
+        static let lock = NSLock()
+        static var categoryCache: [String: [(id: String, name: String)]] = [:]
+        static var installedCodes: [String] = []
+        static var instances: [String: DjmodInstance] = [:]
     }
 
     nonisolated static var workDir: URL {
@@ -232,7 +235,7 @@ final class DjmodRuntime: ObservableObject {
         try? FileManager.default.createDirectory(at: Self.workDir, withIntermediateDirectories: true)
     }
 
-    /// 安装一个 djmod 源（市场 code + 解密产物）。
+    /// 安装一个 djmod 源（市场 code + 解密产物）。落盘 main.js + manifest.json 供运行时读取。
     @discardableResult
     func install(code: String, name: String, plugin: DjmodPlugin, adult: Bool = false) throws -> Installed {
         guard let manifest = DjmodManifestFactory.makeManifest(plugin, adult: adult) else {
@@ -241,34 +244,44 @@ final class DjmodRuntime: ObservableObject {
         let dir = Self.workDir.appendingPathComponent(manifest.id, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try plugin.script.write(to: dir.appendingPathComponent("main.js"), atomically: true, encoding: .utf8)
+        let mdata = try JSONEncoder().encode(manifest)
+        try mdata.write(to: dir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
         let item = Installed(id: code, name: name, manifest: manifest, exported: Array(DjmodInstance.exports))
         installed.removeAll { $0.id == code }
         installed.append(item)
-        Self.stateLock.lock()
-        if !Self.installedCodes.contains(code) { Self.installedCodes.append(code) }
-        Self.stateLock.unlock()
+        StateBox.lock.lock()
+        if !StateBox.installedCodes.contains(code) { StateBox.installedCodes.append(code) }
+        StateBox.lock.unlock()
         return item
     }
 
     func shutdownAll() {
-        instances.values.forEach { $0.shutdown() }
-        instances.removeAll()
+        StateBox.lock.lock()
+        StateBox.instances.values.forEach { $0.shutdown() }
+        StateBox.instances.removeAll()
+        StateBox.installedCodes.removeAll()
+        StateBox.lock.unlock()
         installed.removeAll()
     }
 
-    /// 取（或建）运行实例。
-    func instance(for code: String) throws -> DjmodInstance {
-        if let i = instances[code] { return i }
-        guard let item = installed.first(where: { $0.id == code }) else {
+    /// 取（或建）运行实例。nonisolated：Provider 在任意上下文调用。
+    nonisolated func instance(for code: String) throws -> DjmodInstance {
+        StateBox.lock.lock()
+        if let i = StateBox.instances[code] { StateBox.lock.unlock(); return i }
+        StateBox.lock.unlock()
+        guard StateBox.installedCodes.contains(code) else {
             throw PluginError.runtime(code: "E_NOT_INSTALLED", message: "djmod \(code) 未安装")
         }
-        let dir = Self.workDir.appendingPathComponent(item.manifest.id, isDirectory: true)
-        let jsPath = dir.appendingPathComponent("main.js")
-        let script = try String(contentsOf: jsPath, encoding: .utf8)
-        let hosts = item.manifest.permissions.http
-        let plugin = DjmodPlugin(id: code, name: item.name, filename: nil, hosts: hosts, script: script, rawManifest: [:])
+        let manifestID = "djmod." + code.lowercased().trimmingCharacters(in: .alphanumerics.inverted)
+        let dir = Self.workDir.appendingPathComponent(manifestID, isDirectory: true)
+        let manifest = try PluginManifest.decode(try Data(contentsOf: dir.appendingPathComponent("manifest.json")))
+        let script = try String(contentsOf: dir.appendingPathComponent("main.js"), encoding: .utf8)
+        let plugin = DjmodPlugin(id: code, name: manifest.name, filename: nil,
+                                 hosts: manifest.permissions.http, script: script, rawManifest: [:])
         let inst = try DjmodInstance(plugin: plugin, dir: dir)
-        instances[code] = inst
+        StateBox.lock.lock()
+        StateBox.instances[code] = inst
+        StateBox.lock.unlock()
         return inst
     }
 }

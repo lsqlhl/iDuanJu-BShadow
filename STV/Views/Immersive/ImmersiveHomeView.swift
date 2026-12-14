@@ -209,7 +209,7 @@ struct ImmersiveHomeView: View {
     // MARK: - 数据
 
     private func refreshSources() {
-        let all = SiteKit.all
+        let all = Sites.all
         sources = all.filter { !$0.rawValue.hasPrefix("tvl.") }
         if selected == nil || !sources.contains(selected!) {
             selected = sources.first
@@ -222,7 +222,7 @@ struct ImmersiveHomeView: View {
         loadError = nil
         defer { loading = false }
         do {
-            guard let provider = SiteKit.provider(s) else { throw ProviderError.invalid("源不可用") }
+            guard let provider = Sites.provider(s) else { throw ProviderError.invalid("源不可用") }
             let r = try await provider.list(SiteCategory(id: DjmodVideoProvider.homeID, title: "推荐", path: ""), page: 1)
             items = r.items
             heroIndex = 0

@@ -202,7 +202,7 @@ struct BShadowSettingsView: View {
                 }
                 Section("界面") {
                     Toggle("沉浸式首页（B 风格）", isOn: $immersiveOn)
-                        .onChange(of: immersiveOn) { _, n in
+                        .onChange(of: immersiveOn) { n in
                             BShadowHostBridge.setUIImmersive(n)
                         }
                     if immersiveOn {

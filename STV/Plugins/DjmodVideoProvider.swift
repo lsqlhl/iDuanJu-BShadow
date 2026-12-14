@@ -135,7 +135,7 @@ struct DjmodVideoProvider: SiteProvider {
         let o = try await call("resolveMedia", ["id": s.seriesId, "episode": ep.vid, "episodeId": ep.vid]) as? [String: Any] ?? [:]
         var streams: [HGStream] = []
         let rawStreams: [[String: Any]] = (o["streams"] as? [[String: Any]]) ?? (o["urls"] as? [[String: Any]]) ?? []
-        let candidates: [(url: String, name: String, headers: [String: String])] = rawStreams.compactMap { st in
+        var candidates: [(url: String, name: String, headers: [String: String])] = rawStreams.compactMap { st in
             let u = PluginOut.s(st["url"], max: 4000)
             guard !u.isEmpty else { return nil }
             return (u, PluginOut.s(st["name"] ?? st["quality"], max: 40), PluginOut.headers(st["headers"]))
@@ -152,7 +152,7 @@ struct DjmodVideoProvider: SiteProvider {
             let fmt = c.url.lowercased().contains(".m3u8") ? "hls" : "mp4"
             var h = c.headers
             if h["User-Agent"] == nil { h["User-Agent"] = PluginHostContext.defaultUA }
-            streams.append(HGStream(streamId: "s\(i)", quality: c.name.nonEmptyOr(host), url: c.url, key: nil,
+            streams.append(HGStream(streamId: "s\(i)", quality: c.name.nonEmptyOr(host), url: c.url, key: "",
                                     kind: fmt == "hls" ? .hls : .mp4Clear, headers: h,
                                     format: fmt == "hls" ? "application/x-mpegURL" : "video/mp4", hlsManifest: nil))
         }
