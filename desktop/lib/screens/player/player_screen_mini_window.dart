@@ -84,6 +84,7 @@ extension _PlayerScreenMiniWindowExt on _PlayerScreenState {
                     opacity: ctrl.settings.danmakuOpacity,
                     fontSize: ctrl.settings.danmakuFontSize,
                     topAreaRatio: ctrl.settings.danmakuTopRatio,
+                    speed: ctrl.settings.danmakuSpeed,
                     compact: true,
                     fontPreset: ctrl.settings.fontPreset,
                   ),

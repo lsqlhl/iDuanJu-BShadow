@@ -428,10 +428,7 @@ async fn fetch_releases_json(mirror_prefix: &str) -> Result<(String, String), St
 }
 
 /// Queries GitHub Releases (with optional validated mirror fallback) and returns all releases for `target_os`.
-pub async fn fetch_release_list(
-    target_os: &str,
-    mirror_prefix: &str,
-) -> Result<Vec<DesktopRelease>, String> {
+pub async fn fetch_release_list(target_os: &str, mirror_prefix: &str) -> Result<Vec<DesktopRelease>, String> {
     let (body, norm_mirror) = fetch_releases_json(mirror_prefix).await?;
     list_desktop_releases(&body, target_os, &norm_mirror)
 }

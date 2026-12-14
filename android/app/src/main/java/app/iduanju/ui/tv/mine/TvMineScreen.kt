@@ -37,8 +37,11 @@ import androidx.compose.ui.unit.sp
 import app.iduanju.BuildConfig
 import app.iduanju.IdjApp
 import app.iduanju.data.WatchProgress
+import app.iduanju.ui.player.DanmakuPrefs
 import app.iduanju.ui.player.PlayerPrefs
 import app.iduanju.ui.player.speedText
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import app.iduanju.ui.theme.IdjThemeColors
 import app.iduanju.ui.tv.TvRoutes
 import app.iduanju.ui.tv.components.LocalTvOverlayHost
@@ -258,6 +261,7 @@ private fun SettingsSyncTab(actions: MineActions, backup: MineBackupActions) {
     val toast = LocalTvToast.current
     val speed = remember { mutableStateOf(PlayerPrefs.getSpeed(ctx)) }
     val autoNext = remember { mutableStateOf(PlayerPrefs.getAutoNext(ctx)) }
+    val danmakuOn = remember { mutableStateOf(PlayerPrefs.getDanmaku(ctx)) }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val twoCol = maxWidth >= 680.dp
@@ -265,15 +269,17 @@ private fun SettingsSyncTab(actions: MineActions, backup: MineBackupActions) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
                     PlaybackSettingsCard(speed, autoNext, ctx, host, toast)
-                    UpdateInterfaceCard(actions)
+                    DanmakuSettingsCard(danmakuOn, ctx, host, toast)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
                     SyncBackupCard(actions, backup)
+                    UpdateInterfaceCard(actions)
                 }
             }
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
                 PlaybackSettingsCard(speed, autoNext, ctx, host, toast)
+                DanmakuSettingsCard(danmakuOn, ctx, host, toast)
                 SyncBackupCard(actions, backup)
                 UpdateInterfaceCard(actions)
             }
@@ -341,6 +347,99 @@ private fun PlaybackSettingsCard(
                 icon = TvIcon.SkipNext,
                 subtitle = "当前集播完后自动切入下一集",
                 trailing = { TvToggleSwitch(autoNext.value) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DanmakuSettingsCard(
+    danmakuOn: androidx.compose.runtime.MutableState<Boolean>,
+    ctx: android.content.Context,
+    host: app.iduanju.ui.tv.components.TvOverlayHost,
+    toast: app.iduanju.ui.tv.focus.TvToast,
+) {
+    Column {
+        TvGroupHeader("电视弹幕偏好")
+        TvListGroup(Modifier.fillMaxWidth()) {
+            TvListRow(
+                key = "mine:dm:toggle",
+                title = "默认开启弹幕",
+                onClick = {
+                    danmakuOn.value = !danmakuOn.value
+                    PlayerPrefs.setDanmaku(ctx, danmakuOn.value)
+                    toast.show(if (danmakuOn.value) "已默认开启弹幕" else "已默认关闭弹幕")
+                },
+                icon = TvIcon.Bolt,
+                subtitle = "支持片源进入播放器时自动显示弹幕",
+                trailing = { TvToggleSwitch(danmakuOn.value) },
+            )
+            TvListRow(
+                key = "mine:dm:font",
+                title = "弹幕字号大小",
+                onClick = {
+                    host.menu(
+                        title = "弹幕字号大小",
+                        subtitle = "客厅大屏推荐 26sp～40sp（165%～250%）",
+                        options = DanmakuPrefs.TV_FONT_PRESETS.map { (label, scale) ->
+                            TvMenuOption(
+                                key = "mine-dm-font:${(scale * 100f).roundToInt()}",
+                                label = label,
+                                detail = "${(scale * 100f).roundToInt()}%",
+                                isSelected = abs(DanmakuPrefs.fontScale - scale) < 0.08f,
+                            ) {
+                                DanmakuPrefs.fontScale = scale
+                            }
+                        },
+                    )
+                },
+                icon = TvIcon.Quality,
+                subtitle = "最高支持 40sp（250%）巨幕字号",
+                trailing = { TextTrailing("${DanmakuPrefs.fontPercent}% · ${DanmakuPrefs.fontSp.roundToInt()}sp") },
+            )
+            TvListRow(
+                key = "mine:dm:speed",
+                title = "弹幕滚动速度",
+                onClick = {
+                    host.menu(
+                        title = "弹幕滚动速度",
+                        subtitle = "7 档速度，从 16s 超慢到 3.8s 飞速",
+                        options = DanmakuPrefs.SPEED_LABELS.indices.map { idx ->
+                            TvMenuOption(
+                                key = "mine-dm-speed:$idx",
+                                label = DanmakuPrefs.SPEED_LABELS[idx],
+                                detail = DanmakuPrefs.SPEED_DURATION_LABELS[idx],
+                                isSelected = DanmakuPrefs.speedLevel == idx,
+                            ) {
+                                DanmakuPrefs.speedLevel = idx
+                            }
+                        },
+                    )
+                },
+                icon = TvIcon.Speed,
+                subtitle = "7 档流速可选，大屏观影更舒适",
+                trailing = { TextTrailing("${DanmakuPrefs.speedLabel} · ${DanmakuPrefs.speedDurationLabel}") },
+            )
+            TvListRow(
+                key = "mine:dm:area",
+                title = "弹幕显示区域",
+                onClick = {
+                    host.menu(
+                        title = "弹幕显示区域",
+                        subtitle = "限制弹幕占据画面顶部的最大比例",
+                        options = DanmakuPrefs.AREA_LABELS.indices.map { idx ->
+                            TvMenuOption(
+                                key = "mine-dm-area:$idx",
+                                label = DanmakuPrefs.AREA_LABELS[idx],
+                                isSelected = DanmakuPrefs.areaLevel == idx,
+                            ) {
+                                DanmakuPrefs.areaLevel = idx
+                            }
+                        },
+                    )
+                },
+                icon = TvIcon.Grid,
+                trailing = { TextTrailing(DanmakuPrefs.areaLabel) },
             )
         }
     }

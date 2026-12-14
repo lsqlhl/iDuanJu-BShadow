@@ -325,7 +325,7 @@ final class PluginHostContext: @unchecked Sendable {
         }
         let timeout = min(Double(a["timeout"] as? Int ?? 20_000) / 1000, 60)
         let follow = (a["redirect"] as? String ?? "follow") != "manual"
-        let direct = (a["direct"] as? Bool) ?? false
+        let direct = (a["direct"] as? Bool) ?? manifest.prefersDirect
         let extraCookies = Self.sanitizeCookieMap(a["cookies"]).mapValues { substituteSecrets($0) }
         wantJSON = (a["responseType"] as? String) == "json"
         var r = try net.perform(req, follow: follow, timeout: timeout, direct: direct, extraCookies: extraCookies)
@@ -416,7 +416,7 @@ final class PluginInstance: @unchecked Sendable {
                 exported = Set([
                     "init", "home", "category", "search", "detail", "play", "pages", "danmaku",
                     "filterPanel", "peopleRank", "person", "suggestions",
-                    "charts", "playlists", "playlistDetail", "daily", "fm", "lyrics", "artist", "album", "accountPlaylists",
+                    "charts", "playlists", "searchPlaylists", "playlistDetail", "daily", "fm", "lyrics", "artist", "album", "accountPlaylists",
                     "authQrStart", "authQrPoll",
                     "accountProfile", "accountLogout", "accountHistory", "accountReportProgress",
                     "accountFavorites", "accountSetFavorite",

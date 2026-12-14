@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/app_controller.dart';
+import '../core/models.dart';
 import '../theme/doodle_kit.dart';
 import '../theme/idj_theme.dart';
 import '../theme/skeleton_kit.dart';
@@ -657,7 +658,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   Positioned.fill(
                     child: LayoutBuilder(
                       builder: (_, stageBox) {
-                        final areaH = (stageBox.maxHeight * ctrl.settings.danmakuTopRatio).clamp(96.0, 280.0);
+                        final maxAreaH = (stageBox.maxHeight - 24.0).clamp(96.0, stageBox.maxHeight);
+                        final areaH = (stageBox.maxHeight * ctrl.settings.danmakuTopRatio).clamp(96.0, maxAreaH);
                         final areaW = ctrl.verticalDramaMode
                             ? (stageBox.maxHeight * 9 / 16).clamp(240.0, stageBox.maxWidth)
                             : stageBox.maxWidth;
@@ -675,6 +677,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   opacity: ctrl.settings.danmakuOpacity,
                                   fontSize: ctrl.settings.danmakuFontSize,
                                   topAreaRatio: ctrl.settings.danmakuTopRatio,
+                                  speed: ctrl.settings.danmakuSpeed,
                                   fontPreset: ctrl.settings.fontPreset,
                                 ),
                               ),

@@ -78,11 +78,7 @@ impl CoreEngine {
             })
         };
         let proxy = rt.block_on(ProxyServer::start_with_logs(Some(proxy_log_sink.clone())))?;
-        let tg = TgMtprotoManager::new(
-            store.data_dir.clone(),
-            proxy.port,
-            Some(proxy_log_sink),
-        );
+        let tg = TgMtprotoManager::new(store.data_dir.clone(), proxy.port, Some(proxy_log_sink));
         proxy.set_tg_handler(tg.clone());
         tg.maybe_auto_restore(&rt);
         let engine = Self {
@@ -419,10 +415,7 @@ impl CoreEngine {
             "app.install_windows_release" => {
                 let asset_url = str_p("assetUrl");
                 let asset_name = str_p("assetName");
-                let sha256 = p
-                    .get("sha256")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
+                let sha256 = p.get("sha256").and_then(|v| v.as_str()).map(|s| s.to_string());
                 let mirror = self.store.read().state.settings.update_mirror_prefix.clone();
                 let path = download_and_launch_windows_installer(
                     &asset_url,
@@ -1145,6 +1138,17 @@ impl CoreEngine {
                 let pid = str_p("pluginId");
                 self.music_playlists(if pid.is_empty() { None } else { Some(pid.as_str()) })
                     .await
+            }
+            "music.search_playlists" => {
+                let query = str_p("query");
+                let pid = str_p("pluginId");
+                let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(18) as usize;
+                self.music_search_playlists(
+                    &query,
+                    if pid.is_empty() { None } else { Some(pid.as_str()) },
+                    limit,
+                )
+                .await
             }
             "music.playlist_detail" => {
                 let pid = str_p("pluginId");

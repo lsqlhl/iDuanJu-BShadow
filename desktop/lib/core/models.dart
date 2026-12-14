@@ -1,5 +1,50 @@
 import 'dart:convert';
 
+final RegExp _kSignedCoverQueryRe = RegExp(
+  r'(?:^|[?&])(?:x-signature|signature|sig|sign|auth_key)=',
+  caseSensitive: false,
+);
+final RegExp _kHeicQueryParamRe = RegExp(
+  r'(format|fmt)([=,/])(heic|heif)\b',
+  caseSensitive: false,
+);
+
+/// Desktop (Windows/Linux Flutter Skia) cannot decode HEIC/HEIF images natively.
+/// Rewrites unsigned direct `.heic`/`.heif` URLs to `.png` while leaving loopback Rust proxy
+/// URLs (which already perform smart `.png` fetch + signed fallback + local HEIC->PNG transcode)
+/// and cryptographically signed URLs untouched.
+String normalizeDesktopCoverUrl(String raw) {
+  final u = raw.trim();
+  if (u.isEmpty) return '';
+  final lower = u.toLowerCase();
+  if (!lower.startsWith('http://') && !lower.startsWith('https://')) return u;
+  if (lower.startsWith('http://127.0.0.1:') ||
+      lower.startsWith('http://localhost:') ||
+      lower.startsWith('http://[::1]:')) {
+    return u;
+  }
+
+  final hashIdx = u.indexOf('#');
+  final beforeFrag = hashIdx >= 0 ? u.substring(0, hashIdx) : u;
+  final frag = hashIdx >= 0 ? u.substring(hashIdx) : '';
+  final qIdx = beforeFrag.indexOf('?');
+  final path = qIdx >= 0 ? beforeFrag.substring(0, qIdx) : beforeFrag;
+  final query = qIdx >= 0 ? beforeFrag.substring(qIdx) : '';
+
+  if (query.isNotEmpty && _kSignedCoverQueryRe.hasMatch(query)) {
+    return u;
+  }
+
+  final lowerPath = path.toLowerCase();
+  final newPath = (lowerPath.endsWith('.heic') || lowerPath.endsWith('.heif'))
+      ? '${path.substring(0, path.length - 5)}.png'
+      : path;
+  final newQuery = query.isEmpty
+      ? query
+      : query.replaceAllMapped(_kHeicQueryParamRe, (m) => '${m[1]}${m[2]}png');
+  return '$newPath$newQuery$frag';
+}
+
 class PluginSettingSpec {
   final String key;
   final String name;
@@ -172,7 +217,7 @@ class PluginAccountProfile {
   factory PluginAccountProfile.fromJson(Map<String, dynamic> j) => PluginAccountProfile(
     id: (j['id'] ?? '').toString(),
     nickname: (j['nickname'] ?? '').toString(),
-    avatarUrl: (j['avatarUrl'] ?? '').toString(),
+    avatarUrl: normalizeDesktopCoverUrl((j['avatarUrl'] ?? '').toString()),
     subtitle: (j['subtitle'] ?? '').toString(),
     vipLabel: (j['vipLabel'] ?? '').toString(),
     level: (j['level'] as num?)?.toInt(),
@@ -348,7 +393,7 @@ class MediaItem {
     id: (j['id'] ?? '').toString(),
     pluginId: (j['pluginId'] ?? '').toString(),
     title: (j['title'] ?? '').toString(),
-    cover: (j['cover'] ?? '').toString(),
+    cover: normalizeDesktopCoverUrl((j['cover'] ?? '').toString()),
     remarks: (j['remarks'] ?? '').toString(),
     subtitle: j['subtitle']?.toString(),
     score: j['score']?.toString(),
@@ -413,7 +458,7 @@ class CelebrityItem {
   factory CelebrityItem.fromJson(Map<String, dynamic> j) => CelebrityItem(
     id: (j['id'] ?? '').toString(),
     name: (j['name'] ?? '').toString(),
-    avatar: (j['avatar'] ?? '').toString(),
+    avatar: normalizeDesktopCoverUrl((j['avatar'] ?? '').toString()),
     role: (j['role'] ?? '').toString(),
     intro: (j['intro'] ?? '').toString(),
     pluginId: (j['pluginId'] ?? '').toString(),
@@ -451,7 +496,7 @@ class RankedActorItem {
     rank: (j['rank'] as num?)?.toInt() ?? 0,
     id: (j['id'] ?? '').toString(),
     name: (j['name'] ?? '').toString(),
-    avatar: (j['avatar'] ?? '').toString(),
+    avatar: normalizeDesktopCoverUrl((j['avatar'] ?? '').toString()),
     score: (j['score'] ?? '').toString(),
     intro: (j['intro'] ?? '').toString(),
     subTitles: ((j['subTitles'] as List?) ?? const []).map((e) => e.toString()).toList(),
@@ -571,6 +616,7 @@ class MediaDetail {
   final String hotText;
   final int favoriteCount;
   final String episodeLabel;
+  final int releaseTime;
   final int totalEps;
   final List<String> tags;
   final List<String> actors;
@@ -593,6 +639,7 @@ class MediaDetail {
     this.hotText = '',
     this.favoriteCount = 0,
     this.episodeLabel = '',
+    this.releaseTime = 0,
     this.totalEps = 0,
     required this.tags,
     required this.actors,
@@ -610,7 +657,7 @@ class MediaDetail {
     id: (j['id'] ?? '').toString(),
     pluginId: (j['pluginId'] ?? '').toString(),
     title: (j['title'] ?? '').toString(),
-    cover: (j['cover'] ?? '').toString(),
+    cover: normalizeDesktopCoverUrl((j['cover'] ?? '').toString()),
     desc: (j['desc'] ?? '').toString(),
     author: j['author']?.toString(),
     rating: (j['rating'] as num?)?.toDouble() ?? 0,
@@ -618,6 +665,7 @@ class MediaDetail {
     hotText: (j['hotText'] ?? '').toString(),
     favoriteCount: (j['favoriteCount'] as num?)?.toInt() ?? 0,
     episodeLabel: (j['episodeLabel'] ?? '').toString(),
+    releaseTime: (j['releaseTime'] as num?)?.toInt() ?? 0,
     totalEps: (j['totalEps'] as num?)?.toInt() ?? 0,
     tags: ((j['tags'] as List?) ?? const []).map((e) => e.toString()).toList(),
     actors: ((j['actors'] as List?) ?? const []).map((e) => e.toString()).toList(),
@@ -945,7 +993,7 @@ class MusicTrack {
     title: (j['title'] ?? '').toString(),
     artist: (j['artist'] ?? '').toString(),
     album: (j['album'] ?? '').toString(),
-    cover: (j['cover'] ?? '').toString(),
+    cover: normalizeDesktopCoverUrl((j['cover'] ?? '').toString()),
     durationMs: (j['durationMs'] as num?)?.toInt() ?? 0,
     qualityLabel: (j['qualityLabel'] ?? '标准').toString(),
     entitlement: (j['entitlement'] ?? 'full').toString(),
@@ -987,7 +1035,7 @@ class MusicChart {
     name: (j['name'] ?? '').toString(),
     subtitle: (j['subtitle'] ?? '').toString(),
     updatedLabel: (j['updatedLabel'] ?? '').toString(),
-    covers: ((j['covers'] as List?) ?? const []).map((e) => e.toString()).toList(),
+    covers: ((j['covers'] as List?) ?? const []).map((e) => normalizeDesktopCoverUrl(e.toString())).toList(),
     tracks: ((j['tracks'] as List?) ?? const [])
         .map((e) => MusicTrack.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
@@ -1025,7 +1073,7 @@ class MusicPlaylist {
     pluginName: (j['pluginName'] ?? '').toString(),
     name: (j['name'] ?? '').toString(),
     subtitle: (j['subtitle'] ?? '').toString(),
-    cover: (j['cover'] ?? '').toString(),
+    cover: normalizeDesktopCoverUrl((j['cover'] ?? '').toString()),
     trackCount: (j['trackCount'] as num?)?.toInt() ?? 0,
     playCountText: formatCnCount((j['playCountText'] ?? '').toString()),
     isSubscribed: j['isSubscribed'] == true,
@@ -1148,7 +1196,7 @@ class WatchProgress {
     sid: (j['sid'] ?? '').toString(),
     pluginId: (j['pluginId'] ?? '').toString(),
     title: (j['title'] ?? '').toString(),
-    cover: (j['cover'] ?? '').toString(),
+    cover: normalizeDesktopCoverUrl((j['cover'] ?? '').toString()),
     epIndex: (j['epIndex'] as num?)?.toInt() ?? 0,
     ep: (j['ep'] as num?)?.toInt() ?? 1,
     sec: (j['sec'] as num?)?.toDouble() ?? 0,
@@ -1185,7 +1233,7 @@ class FavoriteMedia {
     sid: (j['sid'] ?? '').toString(),
     pluginId: (j['pluginId'] ?? '').toString(),
     title: (j['title'] ?? '').toString(),
-    cover: (j['cover'] ?? '').toString(),
+    cover: normalizeDesktopCoverUrl((j['cover'] ?? '').toString()),
     updatedAtMs: (j['updatedAtMs'] as num?)?.toInt() ?? 0,
   );
 }
@@ -1255,6 +1303,43 @@ class HomeFolderConfig {
   }
 }
 
+const double kDanmakuMinFontSize = 12.0;
+const double kDanmakuMaxFontSize = 52.0;
+const double kDanmakuMinSpeed = 0.50;
+const double kDanmakuMaxSpeed = 2.00;
+
+const List<({String label, double size})> kDanmakuFontPresets = [
+  (label: '小', size: 16.0),
+  (label: '标准', size: 20.0),
+  (label: '偏大', size: 26.0),
+  (label: '大屏', size: 34.0),
+  (label: '超大', size: 42.0),
+  (label: '巨幕', size: 52.0),
+];
+
+const List<({String label, double speed})> kDanmakuSpeedPresets = [
+  (label: '超慢', speed: 0.55),
+  (label: '极慢', speed: 0.70),
+  (label: '较慢', speed: 0.85),
+  (label: '适中', speed: 1.00),
+  (label: '较快', speed: 1.25),
+  (label: '极快', speed: 1.55),
+  (label: '飞速', speed: 1.95),
+];
+
+String danmakuSpeedLabel(double speed) {
+  var best = kDanmakuSpeedPresets[3];
+  var bestDiff = 99.0;
+  for (final p in kDanmakuSpeedPresets) {
+    final d = (p.speed - speed).abs();
+    if (d < bestDiff) {
+      bestDiff = d;
+      best = p;
+    }
+  }
+  return '${best.label} · ${speed.toStringAsFixed(2)}×';
+}
+
 class AppSettings {
   final bool darkMode;
   final bool enableTvbox;
@@ -1268,6 +1353,7 @@ class AppSettings {
   final double danmakuOpacity;
   final double danmakuTopRatio;
   final double danmakuFontSize;
+  final double danmakuSpeed;
   final double defaultPlaybackSpeed;
   final double videoVolume;
   final double musicVolume;
@@ -1311,6 +1397,7 @@ class AppSettings {
     this.danmakuOpacity = 0.86,
     this.danmakuTopRatio = 0.24,
     this.danmakuFontSize = 20.0,
+    this.danmakuSpeed = 1.0,
     this.defaultPlaybackSpeed = 1.0,
     this.videoVolume = 1.0,
     this.musicVolume = 1.0,
@@ -1355,6 +1442,7 @@ class AppSettings {
     double? danmakuOpacity,
     double? danmakuTopRatio,
     double? danmakuFontSize,
+    double? danmakuSpeed,
     double? defaultPlaybackSpeed,
     double? videoVolume,
     double? musicVolume,
@@ -1397,6 +1485,7 @@ class AppSettings {
     danmakuOpacity: danmakuOpacity ?? this.danmakuOpacity,
     danmakuTopRatio: danmakuTopRatio ?? this.danmakuTopRatio,
     danmakuFontSize: danmakuFontSize ?? this.danmakuFontSize,
+    danmakuSpeed: danmakuSpeed ?? this.danmakuSpeed,
     defaultPlaybackSpeed: defaultPlaybackSpeed ?? this.defaultPlaybackSpeed,
     videoVolume: videoVolume ?? this.videoVolume,
     musicVolume: musicVolume ?? this.musicVolume,
@@ -1441,6 +1530,7 @@ class AppSettings {
     'danmakuOpacity': danmakuOpacity,
     'danmakuTopRatio': danmakuTopRatio,
     'danmakuFontSize': danmakuFontSize,
+    'danmakuSpeed': danmakuSpeed,
     'defaultPlaybackSpeed': defaultPlaybackSpeed,
     'videoVolume': videoVolume,
     'musicVolume': musicVolume,
@@ -1494,7 +1584,8 @@ class AppSettings {
     danmakuEnabled: j['danmakuEnabled'] != false,
     danmakuOpacity: (j['danmakuOpacity'] as num?)?.toDouble() ?? 0.86,
     danmakuTopRatio: (j['danmakuTopRatio'] as num?)?.toDouble() ?? 0.24,
-    danmakuFontSize: (j['danmakuFontSize'] as num?)?.toDouble() ?? 20.0,
+    danmakuFontSize: ((j['danmakuFontSize'] as num?)?.toDouble() ?? 20.0).clamp(kDanmakuMinFontSize, kDanmakuMaxFontSize).toDouble(),
+    danmakuSpeed: ((j['danmakuSpeed'] as num?)?.toDouble() ?? 1.0).clamp(kDanmakuMinSpeed, kDanmakuMaxSpeed).toDouble(),
     defaultPlaybackSpeed: (j['defaultPlaybackSpeed'] as num?)?.toDouble() ?? 1.0,
     videoVolume: ((j['videoVolume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0).toDouble(),
     musicVolume: ((j['musicVolume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0).toDouble(),

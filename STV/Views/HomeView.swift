@@ -108,6 +108,7 @@ struct HomeView: View {
                             ForEach(sources, id: \.key) { s in
                                 pageCell(s)
                                     .frame(width: geo.size.width, height: geo.size.height)
+                                    .clipped()
                                     .id(s.key)
                             }
                         }
@@ -116,6 +117,7 @@ struct HomeView: View {
                     .scrollTargetBehavior(.paging)
                     .scrollPosition(id: $scrollSourceKey)
                     .scrollIndicators(.hidden)
+                    .clipped()
                     .task(id: Int(geo.size.width)) {
                         guard geo.size.width > 0 else { return }
                         if source != sources.first {
@@ -161,6 +163,11 @@ struct HomeView: View {
         .ignoresSafeArea(.container, edges: .bottom)
         .background { SpanReader(span: $safeSpan).ignoresSafeArea(.keyboard) }
         .overlay(alignment: .top) { header }
+        .background(
+            HomeTabBarScrollBinder(activeSourceKey: source.key)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        )
         .dsAmbient(visible: !pinned)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showChannels, onDismiss: { reorderingSources = false; draggingSourceRow = false }) { channelPanel }
@@ -1466,6 +1473,78 @@ struct HomeView: View {
             .background(on ? STVTheme.accentSoft : STVTheme.glass, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(PressScale())
+    }
+}
+
+/// Binds the active page's vertical `UIScrollView` as the hosting controller's bottom content scroll view
+/// so iOS 26+ native `TabView.tabBarMinimizeBehavior(.onScrollDown)` tracks vertical scrolling inside the
+/// horizontal source pager instead of the outer horizontal pager itself.
+private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
+    let activeSourceKey: String
+
+    func makeUIViewController(context: Context) -> BinderVC { BinderVC() }
+
+    func updateUIViewController(_ vc: BinderVC, context: Context) {
+        vc.scheduleBind(for: activeSourceKey)
+    }
+
+    final class BinderVC: UIViewController {
+        private var lastKey: String = ""
+        private var pendingItems: [DispatchWorkItem] = []
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.isHidden = true
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            scheduleBind(for: lastKey, force: true)
+        }
+
+        func scheduleBind(for key: String, force: Bool = false) {
+            guard force || key != lastKey else { return }
+            lastKey = key
+            pendingItems.forEach { $0.cancel() }
+            pendingItems.removeAll()
+            for delay in [0.05, 0.25, 0.65] {
+                let item = DispatchWorkItem { [weak self] in self?.bindActiveVerticalScrollView() }
+                pendingItems.append(item)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+            }
+        }
+
+        private func bindActiveVerticalScrollView() {
+            guard let hostVC = navigationController?.topViewController ?? parent,
+                  let rootView = hostVC.view,
+                  let window = rootView.window else { return }
+            let screen = window.bounds
+            var best: (sv: UIScrollView, area: CGFloat)?
+
+            func scan(_ v: UIView) {
+                guard !v.isHidden, v.alpha > 0.01 else { return }
+                if let sv = v as? UIScrollView, sv.isScrollEnabled {
+                    let frame = sv.convert(sv.bounds, to: window)
+                    let vis = frame.intersection(screen)
+                    let isHorizontalPager = sv.isPagingEnabled && sv.contentSize.width > sv.bounds.width + 20
+                    let isPureHorizontal = sv.contentSize.width > sv.bounds.width + 20 && sv.contentSize.height <= sv.bounds.height + 2
+                    if !isHorizontalPager && !isPureHorizontal && vis.width >= 160 && vis.height >= 200 {
+                        let area = vis.width * vis.height
+                        if best == nil || area >= best!.area {
+                            best = (sv, area)
+                        }
+                    }
+                }
+                for sub in v.subviews { scan(sub) }
+            }
+
+            scan(rootView)
+            guard let target = best?.sv else { return }
+            if hostVC.contentScrollView(for: .bottom) !== target {
+                hostVC.setContentScrollView(target, for: .bottom)
+            }
+        }
     }
 }
 

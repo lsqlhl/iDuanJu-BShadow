@@ -3,16 +3,8 @@ package app.iduanju.ui.tv
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -25,14 +17,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -110,8 +96,6 @@ private class TvAppModel(
 
 @Composable
 private fun TvAppShell(m: TvAppModel) {
-    val ctx = LocalContext.current
-    val showTouchExitPill = remember(ctx) { TvModePrefs.isTouchNonTvDevice(ctx) }
     CompositionLocalProvider(
         LocalTvRegistry provides m.registry, LocalTvHooks provides m.hooks,
         LocalTvOverlayHost provides m.overlays, LocalTvToast provides m.toast,
@@ -120,32 +104,6 @@ private fun TvAppShell(m: TvAppModel) {
     ) {
         Box(Modifier.fillMaxSize().onPreviewKeyEvent { m.dispatcher.preview(it) { m.back() } }) {
             TvAppBody(m)
-            if (showTouchExitPill && m.isAtTabRoot) {
-                Row(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(bottom = 12.dp, end = 16.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xD916161C))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
-                        .clickable { TvModePrefs.switchToMobileUi(ctx) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    app.iduanju.ui.tv.components.TvIconView(
-                        app.iduanju.ui.tv.components.TvIcon.Close,
-                        tint = app.iduanju.ui.theme.IdjThemeColors.accent,
-                        size = 13.dp,
-                    )
-                    Text(
-                        "返回手机版",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
             TvOverlayLayer(m.overlays)
             TvToastView(m.toast)
             app.iduanju.update.UpdateDialog(app.iduanju.IdjApp.instance.updater)

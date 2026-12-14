@@ -60,9 +60,10 @@ impl CoreEngine {
             || lower_u.contains("kgimg.com");
         if needs_anti_hotlink {
             if !headers.keys().any(|k| k.eq_ignore_ascii_case("user-agent")) {
+                // Use Chromium desktop UA instead of Safari UA so dynamic CDNs never negotiate HEIC.
                 headers.insert(
                     "User-Agent".to_string(),
-                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15".to_string(),
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string(),
                 );
             }
             if lower_u.contains("126.net") {
@@ -79,8 +80,13 @@ impl CoreEngine {
                     .or_insert_with(|| "https://www.kugou.com/".to_string());
             }
         }
+        let prefers_direct = plugin.manifest.permissions.prefers_direct();
         let needs_cover_crypto = cover_pipeline_required(&lower_u);
-        let force_proxy = crate::net_proxy::should_proxy_external_media();
+        let force_proxy = if prefers_direct {
+            crate::net_proxy::should_proxy_external_streams()
+        } else {
+            crate::net_proxy::should_proxy_external_media()
+        };
         if headers.is_empty() && transform.is_none() && !needs_cover_crypto && !force_proxy {
             return u.to_string();
         }
@@ -89,6 +95,7 @@ impl CoreEngine {
             headers,
             format: "image".into(),
             image_transform: transform,
+            direct: prefers_direct,
             ..Default::default()
         })
     }

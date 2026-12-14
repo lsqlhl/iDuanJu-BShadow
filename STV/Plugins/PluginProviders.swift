@@ -62,6 +62,19 @@ enum PluginMedia {
         return URLSession(configuration: c)
     }()
 
+    static let directSession: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.urlCache = nil
+        c.timeoutIntervalForRequest = 20
+        c.connectionProxyDictionary = [
+            "HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0,
+            "HTTPProxy": "", "HTTPSProxy": "", "SOCKSProxy": "",
+        ]
+        return URLSession(configuration: c)
+    }()
+
     /// Final image bytes (transform applied).
     static func load(_ ref: String) async throws -> Data {
         guard let r = parse(ref) else { throw ProviderError.invalid("图片地址无效") }
@@ -103,10 +116,11 @@ enum PluginMedia {
             for (k, v) in HTTPCookie.requestHeaderFields(with: cs) { req.setValue(v, forHTTPHeaderField: k) }
             var lastError: Error?
             var fetched: Data?
+            let activeSession = rec.manifest.prefersDirect ? directSession : session
             for attempt in 0..<3 {
                 let guardD = RedirectGuard(policy: policy)
                 do {
-                    let (d, resp) = try await session.data(for: req, delegate: guardD)
+                    let (d, resp) = try await activeSession.data(for: req, delegate: guardD)
                     if let b = guardD.blocked { throw ProviderError.invalid("图片跳转到未授权域名 \(b)") }
                     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                     guard (200..<300).contains(code), !d.isEmpty else {
@@ -166,16 +180,34 @@ enum PluginMedia {
             return try PluginCrypto.aes(encrypt: false, mode: t["mode"] as? String ?? "cbc", key: key, iv: iv, data: input,
                                         padding: (t["padding"] as? String ?? "pkcs7") != "none")
         case "xor":
-            let key = Array((t["key"] as? String ?? "").utf8)
+            let enc = t["keyEncoding"] as? String ?? "utf8"
+            let key = Array(try PluginCrypto.decode(t["key"] as? String ?? "", enc))
             guard !key.isEmpty else { return data }
             let cap = (t["maxBytes"] as? NSNumber)?.intValue ?? data.count
             var b = [UInt8](data)
             let n = min(max(0, cap), b.count)
             for i in 0..<n { b[i] ^= key[i % key.count] }
-            return Data(b)
+            let out = Data(b)
+            if (t["dataUrl"] as? Bool) == true || out.starts(with: Data("data:image/".utf8)) {
+                return try decodeDataURLImage(out)
+            }
+            return out
         default:
             return data
         }
+    }
+
+    private static func decodeDataURLImage(_ data: Data) throws -> Data {
+        let head = String(decoding: data.prefix(64), as: UTF8.self)
+        guard let marker = head.range(of: ";base64,", options: .caseInsensitive) else {
+            throw ProviderError.invalid("图片 data URL 格式无效")
+        }
+        let offset = head.utf8.distance(from: head.startIndex, to: marker.upperBound)
+        let b64 = String(decoding: data.dropFirst(offset), as: UTF8.self)
+        guard let img = Data(base64Encoded: b64, options: .ignoreUnknownCharacters), !img.isEmpty else {
+            throw ProviderError.invalid("图片 data URL Base64 无效")
+        }
+        return img
     }
 }
 
@@ -608,6 +640,7 @@ struct JSVideoProvider: SiteProvider {
             tags: tags,
             favoriteCount: (o["favoriteCount"] as? NSNumber)?.intValue ?? 0,
             episodeLabel: epLabel.isEmpty ? (eps.count > 1 ? "共\(eps.count)集" : "长视频") : epLabel,
+            releaseTime: (o["releaseTime"] as? NSNumber)?.intValue ?? 0,
             lines: playLines.count > 1 ? playLines : []
         )
         det.rating = (o["rating"] as? NSNumber)?.doubleValue ?? 0
@@ -655,7 +688,8 @@ struct JSVideoProvider: SiteProvider {
                 if let caption, ContentFilter.isBlocked([caption]) { continue }
                 let ref = PluginMedia.ref(plugin: pluginID, url: u, headers: PluginOut.headers(item["headers"]), transform: PluginOut.transform(item["transform"]))
                 out.append(HGDetailBlock(id: "b\(idx)", kind: .image(url: ref, caption: caption)))
-            case "video":
+            case "video", "audio":
+                let isAudio = kind == "audio"
                 let u = PluginOut.url(item["url"])
                 guard let url = URL(string: u), let host = url.host?.lowercased(), url.scheme == "https",
                       url.user == nil, url.password == nil, (url.port == nil || url.port == 443),
@@ -665,7 +699,7 @@ struct JSVideoProvider: SiteProvider {
                     if blocked { continue }
                 }
                 let fmtRaw = PluginOut.s(item["format"], max: 16).lowercased()
-                let fmt = fmtRaw.isEmpty ? (u.lowercased().contains(".m3u8") ? "hls" : "mp4") : fmtRaw
+                let fmt = fmtRaw.isEmpty ? (u.lowercased().contains(".m3u8") ? "hls" : (isAudio ? "mp3" : "mp4")) : fmtRaw
                 let posterRaw = PluginOut.url(item["poster"])
                 let poster: String? = {
                     guard !posterRaw.isEmpty, let pu = URL(string: posterRaw), let ph = pu.host,
@@ -678,12 +712,32 @@ struct JSVideoProvider: SiteProvider {
                 if hdrs["User-Agent"] == nil { hdrs["User-Agent"] = rec?.learnedUA ?? PluginHostContext.defaultUA }
                 let caption = PluginOut.s(item["caption"], max: 300).nilIfEmpty
                 if let caption, ContentFilter.isBlocked([caption]) { continue }
-                out.append(HGDetailBlock(id: "b\(idx)", kind: .video(url: u, format: fmt, poster: poster, headers: hdrs, caption: caption)))
+                if isAudio {
+                    out.append(HGDetailBlock(id: "b\(idx)", kind: .audio(url: u, format: fmt, poster: poster, headers: hdrs, caption: caption)))
+                } else {
+                    out.append(HGDetailBlock(id: "b\(idx)", kind: .video(url: u, format: fmt, poster: poster, headers: hdrs, caption: caption)))
+                }
             default:
                 continue
             }
         }
         return out
+    }
+
+    /// Session-authorized playback stream URL policy: HTTPS port 443 only, no credentials,
+    /// allows public unicast IP literals (e.g. direct 4K CDN nodes with valid IP TLS certs)
+    /// while strictly rejecting all loopback / RFC1918 / link-local / CGNAT / ULA / multicast IPs
+    /// and domains resolving to blocked ranges.
+    static func isAllowedPlaybackStreamURL(_ raw: String) -> Bool {
+        guard let url = URL(string: raw), let host = url.host, url.scheme == "https",
+              url.user == nil, url.password == nil, (url.port == nil || url.port == 443) else {
+            return false
+        }
+        if NetGuard.isIPLiteral(host) {
+            let clean = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            return !NetGuard.isBlockedIP(clean)
+        }
+        return !NetGuard.resolvesToBlocked(host)
     }
 
     func resolve(_ s: HGSeries, _ ep: HGEpisode) async throws -> HGResolvedVideo {
@@ -692,13 +746,20 @@ struct JSVideoProvider: SiteProvider {
         var streams: [HGStream] = []
         for (i, st) in ((o["streams"] as? [[String: Any]]) ?? []).prefix(12).enumerated() {
             let u = PluginOut.url(st["url"])
-            // Session-authorized playback URLs: allow any public HTTPS-443 CDN host returned by play()
-            // while enforcing strict scheme/port/credential/non-IP/public-DNS SSRF guards.
-            guard let url = URL(string: u), let host = url.host, url.scheme == "https", url.user == nil, url.password == nil, (url.port == nil || url.port == 443), !NetGuard.isIPLiteral(host) else {
+            // Session-authorized playback URLs: allow any public HTTPS-443 CDN host (including public
+            // IP-literal nodes with valid IP TLS certs) while enforcing strict scheme/port/credential/
+            // non-private-IP/public-DNS SSRF guards.
+            guard let url = URL(string: u), let host = url.host, url.scheme == "https", url.user == nil, url.password == nil, (url.port == nil || url.port == 443) else {
                 PluginLog.add(pluginID, "✕ 丢弃非公网 HTTPS 的流地址 \(URL(string: u)?.host ?? u.prefix(40).description)")
                 continue
             }
-            let blocked = await Task.detached { NetGuard.resolvesToBlocked(host) }.value
+            let cleanHost = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            let blocked: Bool
+            if NetGuard.isIPLiteral(host) {
+                blocked = NetGuard.isBlockedIP(cleanHost)
+            } else {
+                blocked = await Task.detached { NetGuard.resolvesToBlocked(host) }.value
+            }
             if blocked { PluginLog.add(pluginID,"✕ 丢弃解析到内网的媒体地址");continue }
             let fmt = (st["format"] as? String) ?? (u.contains(".m3u8") ? "hls" : "mp4")
             var key = PluginOut.s(st["key"], max: 64)
@@ -1301,12 +1362,8 @@ struct JSMusicProvider: Sendable {
         }
     }
 
-    func playlists(limit: Int = 12) async -> (playlists: [MusicPlaylist], personalized: Bool) {
-        guard PluginRuntime.supportsCapability(pluginID, "playlists") else { return ([], false) }
-        guard let o = try? await PluginRuntime.call(pluginID, "playlists", ["limit": limit], timeout: 20) as? [String: Any] else { return ([], false) }
-        let personalized = (o["personalized"] as? Bool) ?? false
-        let arr = (o["items"] as? [[String: Any]]) ?? []
-        let list = arr.prefix(limit).compactMap { item -> MusicPlaylist? in
+    private func parsePlaylistItems(_ arr: [[String: Any]], limit: Int) -> [MusicPlaylist] {
+        arr.prefix(limit).compactMap { item -> MusicPlaylist? in
             let rid = PluginOut.s(item["id"], max: 120)
             let name = PluginOut.s(item["name"], max: 160)
             guard !rid.isEmpty, !name.isEmpty else { return nil }
@@ -1328,7 +1385,27 @@ struct JSMusicProvider: Sendable {
                 pluginId: pluginID
             )
         }
-        return (list, personalized)
+    }
+
+    func playlists(limit: Int = 12) async -> (playlists: [MusicPlaylist], personalized: Bool) {
+        guard PluginRuntime.supportsCapability(pluginID, "playlists") else { return ([], false) }
+        guard let o = try? await PluginRuntime.call(pluginID, "playlists", ["limit": limit], timeout: 20) as? [String: Any] else { return ([], false) }
+        let personalized = (o["personalized"] as? Bool) ?? false
+        let arr = (o["items"] as? [[String: Any]]) ?? []
+        return (parsePlaylistItems(arr, limit: limit), personalized)
+    }
+
+    func searchPlaylists(_ keyword: String, page: Int = 1, limit: Int = 16) async -> [MusicPlaylist] {
+        let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, PluginRuntime.supportsCapability(pluginID, "searchPlaylists") else { return [] }
+        guard let raw = try? await PluginRuntime.call(
+            pluginID,
+            "searchPlaylists",
+            ["keyword": q, "page": page, "limit": limit],
+            timeout: 18
+        ) else { return [] }
+        let arr = (raw as? [String: Any])?["items"] as? [[String: Any]] ?? (raw as? [[String: Any]]) ?? []
+        return parsePlaylistItems(arr, limit: limit)
     }
 
     func playlistDetail(id: String) async -> [MusicTrack] {

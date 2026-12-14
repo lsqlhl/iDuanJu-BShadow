@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const APP_VERSION: &str = "1.0.22";
+pub const APP_VERSION: &str = "1.0.30";
 pub const PLUGIN_COMPAT_VERSION: &str = "1.6.50";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -67,6 +67,17 @@ pub struct PluginPermissions {
     pub login: Option<bool>,
     #[serde(default)]
     pub cookie_share: Option<Vec<CookieShareRule>>,
+    /// Optional proxy policy: `"system"` (default) or `"direct"` (bypass system/manual proxy).
+    #[serde(default)]
+    pub proxy: Option<String>,
+}
+
+impl PluginPermissions {
+    pub fn prefers_direct(&self) -> bool {
+        self.proxy
+            .as_deref()
+            .is_some_and(|p| p.trim().eq_ignore_ascii_case("direct"))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -402,6 +413,8 @@ pub struct MediaDetail {
     pub favorite_count: i64,
     #[serde(default)]
     pub episode_label: String,
+    #[serde(default)]
+    pub release_time: i64,
     #[serde(default)]
     pub total_eps: usize,
     #[serde(default)]
@@ -1041,6 +1054,8 @@ pub struct AppSettings {
     pub danmaku_top_ratio: f64,
     #[serde(default = "default_dm_font_size")]
     pub danmaku_font_size: f64,
+    #[serde(default = "default_dm_speed")]
+    pub danmaku_speed: f64,
     #[serde(default = "default_playback_speed")]
     pub default_playback_speed: f64,
     #[serde(default = "default_video_volume")]
@@ -1120,6 +1135,9 @@ fn default_dm_area() -> f64 {
 fn default_dm_font_size() -> f64 {
     20.0
 }
+fn default_dm_speed() -> f64 {
+    1.0
+}
 fn default_playback_speed() -> f64 {
     1.0
 }
@@ -1163,6 +1181,7 @@ impl Default for AppSettings {
             danmaku_opacity: default_dm_opacity(),
             danmaku_top_ratio: default_dm_area(),
             danmaku_font_size: default_dm_font_size(),
+            danmaku_speed: default_dm_speed(),
             default_playback_speed: default_playback_speed(),
             video_volume: default_video_volume(),
             music_volume: default_music_volume(),

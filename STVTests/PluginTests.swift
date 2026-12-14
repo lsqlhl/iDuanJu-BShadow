@@ -255,6 +255,11 @@ final class PluginTests: XCTestCase {
             return try PluginManifest.decode(try JSONSerialization.data(withJSONObject: o))
         }
         XCTAssertEqual(try m([:]).problems(appVersion: "1.5"), [])
+        XCTAssertFalse(try m([:]).prefersDirect)
+        XCTAssertTrue(try m(["permissions": ["http": ["example.com"], "proxy": "direct"]]).prefersDirect)
+        XCTAssertEqual(try m(["permissions": ["http": ["example.com"], "proxy": "direct"]]).problems(appVersion: "1.5"), [])
+        XCTAssertEqual(try m(["permissions": ["http": ["example.com"], "proxy": "system"]]).problems(appVersion: "1.5"), [])
+        XCTAssertFalse(try m(["permissions": ["http": ["example.com"], "proxy": "socks5"]]).problems(appVersion: "1.5").isEmpty)
         XCTAssertThrowsError(try m(["compat": "catvod"]), "CatVod compat mode is not supported")
         XCTAssertFalse(try m(["id": "Bad Id"]).problems(appVersion: "1.5").isEmpty)
         XCTAssertFalse(try m(["permissions": ["http": ["*"]]]).problems(appVersion: "1.5").isEmpty)
@@ -1108,5 +1113,33 @@ final class PluginTests: XCTestCase {
             try await inst.evalForTest("(async () => (await host.http.get('https://127.0.0.1/')).body)()")
         }
         XCTAssertEqual(prompts.count, 2)
+    }
+
+    func testPlaybackStreamURLAllowsPublicIPBlocksPrivate() {
+        let old = NetGuard.resolverOverride
+        NetGuard.resolverOverride = { h in h == "lan.example.com" ? ["192.168.1.5"] : ["93.184.216.34"] }
+        defer { NetGuard.resolverOverride = old }
+
+        // Public HTTPS-443 CDN nodes (both domain and public unicast IPv4 with valid IP TLS cert) are allowed.
+        XCTAssertTrue(JSVideoProvider.isAllowedPlaybackStreamURL("https://110.42.52.12/doapi/m3u8/demo.m3u8"))
+        XCTAssertTrue(JSVideoProvider.isAllowedPlaybackStreamURL("https://lf1.wikjdd.cn/runtime/abc/index.m3u8"))
+
+        // Private / loopback / link-local / CGNAT / ULA / non-HTTPS / non-443 / credential URLs remain blocked.
+        for bad in [
+            "http://110.42.52.12/doapi/m3u8/demo.m3u8",
+            "https://110.42.52.12:8443/doapi/m3u8/demo.m3u8",
+            "https://u:p@110.42.52.12/doapi/m3u8/demo.m3u8",
+            "https://127.0.0.1/stream.m3u8",
+            "https://10.0.0.5/stream.m3u8",
+            "https://172.16.0.1/stream.m3u8",
+            "https://192.168.1.10/stream.m3u8",
+            "https://169.254.169.254/latest/meta-data",
+            "https://100.64.0.1/stream.m3u8",
+            "https://[::1]/stream.m3u8",
+            "https://[fc00::1]/stream.m3u8",
+            "https://lan.example.com/stream.m3u8"
+        ] {
+            XCTAssertFalse(JSVideoProvider.isAllowedPlaybackStreamURL(bad), "expected blocked: \(bad)")
+        }
     }
 }

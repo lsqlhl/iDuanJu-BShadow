@@ -16,9 +16,10 @@ use futures_util::StreamExt;
 use parking_lot::RwLock;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::future::Future;
+use std::io::Read;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, Semaphore};
@@ -60,20 +61,262 @@ const IMAGE_TICKETS_MAX: usize = 8192;
 const AI_COVER_KEY: &[u8] = b"f5d965df75336270";
 const AI_COVER_IV: &[u8] = b"97b60394abc2fbe1";
 
+const IMAGE_ACCEPT_NO_HEIC: &str = "image/png,image/jpeg,image/webp,image/gif,*/*;q=0.8";
+
 fn is_ai_aes_cover(lower_url: &str) -> bool {
-    lower_url.contains("drleao.") || lower_url.contains("qnlycc.") || lower_url.contains("gwvoos.")
+    lower_url.contains("drleao.")
+        || lower_url.contains("qnlycc.")
+        || lower_url.contains("gwvoos.")
+        || lower_url.contains("hfdqcn.")
+        || (lower_url.contains("//pic.") && lower_url.contains("/upload_01/"))
 }
 
 fn is_legacy_xor_cover(lower_url: &str) -> bool {
     lower_url.contains("lkkwip.cn") || (lower_url.contains("/cf") && lower_url.contains("/image/"))
 }
 
-/// Whether a cover URL is ciphertext that only the local proxy can decode. Plugins that omit
-/// `coverTransform` (e.g. 黄果 v1.1.4) still need these URLs routed through the proxy instead of being
-/// handed to Flutter as-is, otherwise every poster renders as a broken image.
+fn is_bytedance_image_host(lower_url: &str) -> bool {
+    lower_url.contains("fqnovelpic.com")
+        || lower_url.contains("byteimg.com")
+        || lower_url.contains("ibyteimg.com")
+        || lower_url.contains("douyinpic.com")
+        || lower_url.contains("toutiaoimg.com")
+        || lower_url.contains("pstatp.com")
+        || lower_url.contains("snssdk.com")
+}
+
+/// Detects URLs that explicitly request or point to HEIC/HEIF images (which Flutter Desktop on
+/// Windows/Linux cannot decode natively and must instead fetch/serve as PNG).
+pub fn is_heic_cover_url(lower_url: &str) -> bool {
+    let without_frag = lower_url.split('#').next().unwrap_or(lower_url);
+    let mut parts = without_frag.splitn(2, '?');
+    let path = parts.next().unwrap_or("");
+    let query = parts.next().unwrap_or("");
+    if path.ends_with(".heic") || path.ends_with(".heif") {
+        return true;
+    }
+    query.contains("format=heic")
+        || query.contains("format=heif")
+        || query.contains("fmt=heic")
+        || query.contains("fmt=heif")
+        || query.contains("format,heic")
+        || query.contains("format,heif")
+        || query.contains("format/heic")
+        || query.contains("format/heif")
+}
+
+/// ByteDance image CDNs (`~tplv-...`, `~c5_...`, `.image`) may auto-negotiate HEIC/AVIF unless
+/// fetched with a non-HEIC `Accept` header and/or rewritten to `.png`.
+fn is_bytedance_dynamic_image_url(lower_url: &str) -> bool {
+    is_bytedance_image_host(lower_url)
+        && (lower_url.contains("~tplv-")
+            || lower_url.contains("~c5_")
+            || lower_url.contains(".image")
+            || lower_url.contains(".heic")
+            || lower_url.contains(".heif"))
+}
+
+/// Rewrites an explicit HEIC/HEIF image URL into a `.png` candidate URL while keeping query
+/// parameters and fragments intact (so unsigned CDNs and permissive templates serve PNG directly).
+pub fn heic_url_to_png_candidate(url: &str) -> Option<String> {
+    let (before_frag, frag_suffix) = match url.find('#') {
+        Some(idx) => (&url[..idx], &url[idx..]),
+        None => (url, ""),
+    };
+    let (path, query_suffix) = match before_frag.find('?') {
+        Some(idx) => (&before_frag[..idx], &before_frag[idx..]),
+        None => (before_frag, ""),
+    };
+
+    let lower_path = path.to_ascii_lowercase();
+    let new_path = if lower_path.ends_with(".heic") || lower_path.ends_with(".heif") {
+        format!("{}.png", &path[..path.len() - 5])
+    } else {
+        path.to_string()
+    };
+
+    let mut new_query = query_suffix.to_string();
+    for (needle, repl) in [
+        ("format=heic", "format=png"),
+        ("format=heif", "format=png"),
+        ("fmt=heic", "fmt=png"),
+        ("fmt=heif", "fmt=png"),
+        ("format,heic", "format,png"),
+        ("format,heif", "format,png"),
+        ("format/heic", "format/png"),
+        ("format/heif", "format/png"),
+    ] {
+        new_query = replace_ascii_case_insensitive(&new_query, needle, repl);
+    }
+
+    let rebuilt = format!("{}{}{}", new_path, new_query, frag_suffix);
+    if rebuilt == url {
+        None
+    } else {
+        Some(rebuilt)
+    }
+}
+
+/// For ByteDance `.image` template URLs that still return HEIC bytes, builds a `.png` variant.
+fn bytedance_image_url_to_png_candidate(url: &str) -> Option<String> {
+    let lower = url.to_ascii_lowercase();
+    if !is_bytedance_image_host(&lower) {
+        return None;
+    }
+    let (before_frag, frag_suffix) = match url.find('#') {
+        Some(idx) => (&url[..idx], &url[idx..]),
+        None => (url, ""),
+    };
+    let (path, query_suffix) = match before_frag.find('?') {
+        Some(idx) => (&before_frag[..idx], &before_frag[idx..]),
+        None => (before_frag, ""),
+    };
+    if path.to_ascii_lowercase().ends_with(".image") {
+        return Some(format!(
+            "{}.png{}{}",
+            &path[..path.len() - 6],
+            query_suffix,
+            frag_suffix
+        ));
+    }
+    None
+}
+
+fn replace_ascii_case_insensitive(input: &str, needle: &str, replacement: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let lower_needle = needle.to_ascii_lowercase();
+    if !lower.contains(&lower_needle) {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut start = 0;
+    while let Some(pos) = lower[start..].find(&lower_needle) {
+        let abs = start + pos;
+        out.push_str(&input[start..abs]);
+        out.push_str(replacement);
+        start = abs + lower_needle.len();
+    }
+    out.push_str(&input[start..]);
+    out
+}
+
+/// Detects ISO-BMFF HEIC/HEIF image containers from raw magic bytes (`ftyp` + HEIF brand).
+pub fn is_heic_bytes(data: &[u8]) -> bool {
+    if data.len() < 12 || &data[4..8] != b"ftyp" {
+        return false;
+    }
+    let box_len = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
+    let scan_end = box_len.clamp(12, 64).min(data.len());
+    const HEIF_BRANDS: [&[u8; 4]; 10] = [
+        b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"heim", b"heis", b"hevm", b"hevs",
+    ];
+    let major = &data[8..12];
+    if HEIF_BRANDS.iter().any(|b| b.as_slice() == major) {
+        return true;
+    }
+    let mut offset = 16;
+    while offset + 4 <= scan_end {
+        let brand = &data[offset..offset + 4];
+        if HEIF_BRANDS.iter().any(|b| b.as_slice() == brand) {
+            return true;
+        }
+        offset += 4;
+    }
+    false
+}
+
+/// Fallback HEIC/HEIF -> PNG transcoder for strictly signed `.heic` URLs or raw `.heic` files
+/// (e.g. Telegram/NAS) when CDN `.png` URL rewriting is rejected by upstream.
+pub fn transcode_heic_to_png(data: &[u8]) -> Result<Vec<u8>, String> {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let dir = std::env::temp_dir();
+    let in_path = dir.join(format!("idj_heic_{}_{}.heic", pid, seq));
+    let out_path = dir.join(format!("idj_heic_{}_{}.png", pid, seq));
+
+    struct TempCleanup(std::path::PathBuf, std::path::PathBuf);
+    impl Drop for TempCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(&self.1);
+        }
+    }
+    let _cleanup = TempCleanup(in_path.clone(), out_path.clone());
+    std::fs::write(&in_path, data).map_err(|e| format!("write temp heic failed: {e}"))?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("/usr/bin/sips")
+            .args(["-s", "format", "png"])
+            .arg(&in_path)
+            .arg("--out")
+            .arg(&out_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("sips launch failed: {e}"))?;
+        if status.success() {
+            let png = std::fs::read(&out_path).map_err(|e| format!("read sips png failed: {e}"))?;
+            if is_png(&png) {
+                return Ok(png);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut ff = std::process::Command::new("ffmpeg");
+        ff.args(["-v", "error", "-y", "-i"])
+            .arg(&in_path)
+            .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            ff.creation_flags(0x0800_0000);
+        }
+        if let Ok(output) = ff.output() {
+            if output.status.success() && is_png(&output.stdout) {
+                return Ok(output.stdout);
+            }
+        }
+
+        let mut magick = std::process::Command::new("magick");
+        magick
+            .arg(&in_path)
+            .arg(&out_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            magick.creation_flags(0x0800_0000);
+        }
+        if let Ok(st) = magick.status() {
+            if st.success() {
+                if let Ok(png) = std::fs::read(&out_path) {
+                    if is_png(&png) {
+                        return Ok(png);
+                    }
+                }
+            }
+        }
+    }
+
+    Err("HEIC to PNG decoder unavailable on this host".to_string())
+}
+
+/// Whether a cover URL must pass through the local image proxy:
+/// 1) Encrypted covers (Huangguo AES / legacy XOR) that Flutter cannot decode directly.
+/// 2) HEIC/HEIF or ByteDance dynamic image URLs so PCs without HEIC support always receive PNG/compatible images.
 pub fn cover_pipeline_required(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
-    is_ai_aes_cover(&lower) || is_legacy_xor_cover(&lower)
+    is_ai_aes_cover(&lower)
+        || is_legacy_xor_cover(&lower)
+        || is_heic_cover_url(&lower)
+        || is_bytedance_dynamic_image_url(&lower)
 }
 
 #[derive(Debug)]
@@ -248,6 +491,8 @@ pub struct ProxyTicket {
     pub hls_key_bytes: Option<Vec<u8>>,
     pub inline_manifest: Option<String>,
     pub image_transform: Option<serde_json::Value>,
+    /// Bypass system and manual upstream proxy (e.g. plugin declares `permissions.proxy: "direct"`).
+    pub direct: bool,
 }
 
 #[derive(Clone)]
@@ -425,7 +670,6 @@ impl ProxyServer {
         })
     }
 
-
     async fn send_upstream_with_retry(
         &self,
         method: reqwest::Method,
@@ -434,11 +678,16 @@ impl ProxyServer {
         incoming: &HeaderMap,
         identity_encoding: bool,
         max_attempts: usize,
+        direct: bool,
     ) -> Result<reqwest::Response, reqwest::Error> {
         let attempts = max_attempts.max(1);
         let mut last_err = None;
-        let active_client = self.client.read().clone();
-        let manual_proxy = crate::net_proxy::is_manual_proxy_active();
+        let active_client = if direct {
+            self.direct_client.clone()
+        } else {
+            self.client.read().clone()
+        };
+        let manual_proxy = !direct && crate::net_proxy::is_manual_proxy_active();
         for attempt in 0..attempts {
             let req = apply_headers_ext(
                 active_client.request(method.clone(), url),
@@ -459,7 +708,7 @@ impl ProxyServer {
                 Err(e) => {
                     // Only fall back to direct when using ambient env/system proxy (in case a stale HTTP_PROXY
                     // was left behind); when the user explicitly chose manual proxy, surface proxy errors cleanly.
-                    if e.is_connect() && !manual_proxy {
+                    if !direct && e.is_connect() && !manual_proxy {
                         let direct_req = apply_headers_ext(
                             self.direct_client.request(method.clone(), url),
                             headers,
@@ -507,7 +756,10 @@ impl ProxyServer {
     }
 
     pub fn register_image(&self, ticket: ProxyTicket) -> String {
-        let dedup_key = format!("{}|{:?}|{:?}", ticket.url, ticket.headers, ticket.image_transform);
+        let dedup_key = format!(
+            "{}|{:?}|{:?}|{}",
+            ticket.url, ticket.headers, ticket.image_transform, ticket.direct
+        );
         if let Some(existing_token) = self.image_dedup.read().get(&dedup_key).cloned() {
             if self.image_tickets.read().contains_key(&existing_token) {
                 return format!("http://127.0.0.1:{}/image/{}", self.port, existing_token);
@@ -606,62 +858,103 @@ impl ProxyServer {
         };
 
         let fetched: ImageFetchResult = async {
+            let mut img_headers = ticket.headers.clone();
+            if !img_headers.keys().any(|k| k.eq_ignore_ascii_case("accept")) {
+                img_headers.insert("Accept".to_string(), IMAGE_ACCEPT_NO_HEIC.to_string());
+            }
+
+            let active_client = if ticket.direct {
+                self.direct_client.clone()
+            } else {
+                self.client.read().clone()
+            };
+            let fetch_once = |target_url: String, hdrs: HashMap<String, String>, max_attempts: usize| {
+                let client = active_client.clone();
+                async move {
+                    let mut last_error = String::new();
+                    for attempt in 0..max_attempts {
+                        let req = apply_headers(client.get(&target_url), &hdrs, &HeaderMap::new());
+                        let resp = match req.send().await {
+                            Ok(r) if r.status().is_success() => r,
+                            Ok(r) => {
+                                let code = r.status();
+                                last_error = format!("upstream HTTP {}", code);
+                                if code.is_client_error() || attempt + 1 >= max_attempts {
+                                    return Err(last_error);
+                                }
+                                continue;
+                            }
+                            Err(e) => {
+                                last_error = e.to_string();
+                                if attempt + 1 >= max_attempts {
+                                    return Err(last_error);
+                                }
+                                continue;
+                            }
+                        };
+                        if let Some(len) = resp.content_length() {
+                            if len > 25 * 1024 * 1024 {
+                                return Err("image exceeds 25MB limit".to_string());
+                            }
+                        }
+                        let ct = resp
+                            .headers()
+                            .get(header::CONTENT_TYPE)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("image/jpeg")
+                            .to_string();
+                        let data = match resp.bytes().await {
+                            Ok(b) => b.to_vec(),
+                            Err(e) => {
+                                last_error = e.to_string();
+                                if attempt + 1 >= max_attempts {
+                                    return Err(last_error);
+                                }
+                                continue;
+                            }
+                        };
+                        let head = String::from_utf8_lossy(&data[..data.len().min(64)]).to_ascii_lowercase();
+                        let challenge = ct.to_ascii_lowercase().contains("text/html")
+                            || head.contains("<!doctype")
+                            || head.contains("<html");
+                        if challenge {
+                            last_error = "image upstream returned HTML challenge".to_string();
+                            if attempt + 1 >= max_attempts {
+                                return Err(last_error);
+                            }
+                            continue;
+                        }
+                        return Ok((ct, data));
+                    }
+                    Err(if last_error.is_empty() {
+                        "image load failed".to_string()
+                    } else {
+                        last_error
+                    })
+                }
+            };
+
+            // 1) For explicit `.heic` / `.heif` URLs, try the `.png` rewrite first so PCs without
+            //    HEIC decoders receive crisp PNG directly from the CDN without transcoding.
+            let mut tried_png_rewrite = false;
             let mut fetched = None;
             let mut last_error = String::new();
-            let active_client = self.client.read().clone();
-            for attempt in 0..3 {
-                let req = apply_headers(active_client.get(&ticket.url), &ticket.headers, &HeaderMap::new());
-                let resp = match req.send().await {
-                    Ok(r) if r.status().is_success() => r,
-                    Ok(r) => {
-                        last_error = format!("upstream HTTP {}", r.status());
-                        if attempt < 2 {
-                            continue;
-                        }
-                        return Err(last_error);
-                    }
-                    Err(e) => {
-                        last_error = e.to_string();
-                        if attempt < 2 {
-                            continue;
-                        }
-                        return Err(last_error);
-                    }
-                };
-                if let Some(len) = resp.content_length() {
-                    if len > 25 * 1024 * 1024 {
-                        return Err("image exceeds 25MB limit".to_string());
+            if let Some(png_url) = heic_url_to_png_candidate(&ticket.url) {
+                tried_png_rewrite = true;
+                if let Ok((ct, data)) = fetch_once(png_url, img_headers.clone(), 1).await {
+                    if !is_heic_bytes(&data)
+                        && !ct.to_ascii_lowercase().contains("heic")
+                        && !ct.to_ascii_lowercase().contains("heif")
+                    {
+                        fetched = Some((ct, data));
                     }
                 }
-                let ct = resp
-                    .headers()
-                    .get(header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("image/jpeg")
-                    .to_string();
-                let data = match resp.bytes().await {
-                    Ok(b) => b.to_vec(),
-                    Err(e) => {
-                        last_error = e.to_string();
-                        if attempt < 2 {
-                            continue;
-                        }
-                        return Err(last_error);
-                    }
-                };
-                let head = String::from_utf8_lossy(&data[..data.len().min(64)]).to_ascii_lowercase();
-                let challenge = ct.to_ascii_lowercase().contains("text/html")
-                    || head.contains("<!doctype")
-                    || head.contains("<html");
-                if challenge {
-                    last_error = "image upstream returned HTML challenge".to_string();
-                    if attempt < 2 {
-                        continue;
-                    }
-                    return Err(last_error);
+            }
+            if fetched.is_none() {
+                match fetch_once(ticket.url.clone(), img_headers.clone(), 3).await {
+                    Ok(v) => fetched = Some(v),
+                    Err(e) => last_error = e,
                 }
-                fetched = Some((ct, data));
-                break;
             }
             let (mut ct, mut data) = fetched.ok_or_else(|| {
                 if last_error.is_empty() {
@@ -700,9 +993,18 @@ impl ProxyServer {
                         }
                     }
                 } else if kind == "xor" {
-                    let key = tf.get("key").and_then(|v| v.as_str()).unwrap_or("").as_bytes();
+                    let key_str = tf.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                    let key_enc = tf.get("keyEncoding").and_then(|v| v.as_str()).unwrap_or("utf8");
+                    let key = decode_bytes(key_str, Some(key_enc)).unwrap_or_default();
                     let cap = tf.get("maxBytes").and_then(|v| v.as_u64()).map(|n| n as usize);
-                    apply_xor_transform(&mut data, key, cap);
+                    apply_xor_transform(&mut data, &key, cap);
+                    let want_data_url = tf.get("dataUrl").and_then(|v| v.as_bool()).unwrap_or(false);
+                    if want_data_url || data.starts_with(b"data:image/") {
+                        if let Some((mime, decoded)) = decode_data_url_image(&data) {
+                            data = decoded;
+                            ct = mime;
+                        }
+                    }
                 }
             } else {
                 // Legacy CoverCrypto fallback for older plugins that omit explicit coverTransform.
@@ -721,6 +1023,37 @@ impl ProxyServer {
                 } else if is_legacy_xor_cover(&lower_u) {
                     apply_xor_transform(&mut data, b"2019ysapp7527", Some(100));
                 }
+            }
+
+            // 2) If upstream still returned HEIC/HEIF bytes (e.g., ByteDance `.image` or signed `.heic`),
+            //    try `.png` template fallback first, then transcode HEIC -> PNG locally.
+            let mut still_heic = is_heic_bytes(&data)
+                || ct.to_ascii_lowercase().contains("heic")
+                || ct.to_ascii_lowercase().contains("heif");
+            if still_heic && !tried_png_rewrite {
+                if let Some(png_url) = bytedance_image_url_to_png_candidate(&ticket.url) {
+                    if let Ok((alt_ct, alt_data)) = fetch_once(png_url, img_headers.clone(), 1).await {
+                        if !is_heic_bytes(&alt_data)
+                            && !alt_ct.to_ascii_lowercase().contains("heic")
+                            && !alt_ct.to_ascii_lowercase().contains("heif")
+                        {
+                            ct = alt_ct;
+                            data = alt_data;
+                            still_heic = false;
+                        }
+                    }
+                }
+            }
+            if still_heic {
+                let raw_for_transcode = data.clone();
+                if let Ok(Ok(png_bytes)) =
+                    tokio::task::spawn_blocking(move || transcode_heic_to_png(&raw_for_transcode)).await
+                {
+                    data = png_bytes;
+                    ct = "image/png".to_string();
+                }
+            } else if is_png(&data) {
+                ct = "image/png".to_string();
             }
             Ok((ct, Bytes::from(data)))
         }
@@ -797,6 +1130,7 @@ impl ProxyServer {
                         &HeaderMap::new(),
                         true,
                         3,
+                        ticket.direct,
                     )
                     .await
                 {
@@ -922,6 +1256,7 @@ impl ProxyServer {
                             &HeaderMap::new(),
                             false,
                             2,
+                            ticket.direct,
                         )
                         .await
                     else {
@@ -973,6 +1308,7 @@ impl ProxyServer {
                             &HeaderMap::new(),
                             true,
                             2,
+                            ticket.direct,
                         )
                         .await
                     else {
@@ -1039,6 +1375,7 @@ impl ProxyServer {
                     &range_hdrs,
                     true,
                     2,
+                    ticket.direct,
                 )
                 .await
             else {
@@ -1316,6 +1653,7 @@ async fn handle_stream(
                 &HeaderMap::new(),
                 false,
                 3,
+                ticket.direct,
             )
             .await
         {
@@ -1390,6 +1728,7 @@ async fn handle_stream(
                         &HeaderMap::new(),
                         true,
                         2,
+                        ticket.direct,
                     )
                     .await
                 {
@@ -1480,6 +1819,7 @@ async fn handle_stream(
                                     &tail_hdrs,
                                     true,
                                     2,
+                                    ticket.direct,
                                 )
                                 .await
                             {
@@ -1528,6 +1868,7 @@ async fn handle_stream(
                             &tail_hdrs,
                             true,
                             2,
+                            ticket.direct,
                         )
                         .await
                     {
@@ -1566,6 +1907,7 @@ async fn handle_stream(
                 &incoming,
                 true,
                 2,
+                ticket.direct,
             )
             .await
         {
@@ -1606,6 +1948,7 @@ async fn handle_stream(
             &incoming,
             true,
             3,
+            ticket.direct,
         )
         .await
     {
@@ -1759,7 +2102,15 @@ async fn handle_segment(
         }
     }
     let resp = match srv
-        .send_upstream_with_retry(reqwest::Method::GET, &q.u, &ticket.headers, &incoming, true, 3)
+        .send_upstream_with_retry(
+            reqwest::Method::GET,
+            &q.u,
+            &ticket.headers,
+            &incoming,
+            true,
+            3,
+            ticket.direct,
+        )
         .await
     {
         Ok(r) => r,
@@ -1787,12 +2138,11 @@ async fn handle_segment(
     };
 
     let ct_low = ct.to_ascii_lowercase();
-    let might_transform = q.pl == Some(1)
-        || lower_u.contains(".m3u8")
-        || ct_low.contains("mpegurl")
-        || lower_u.contains(".png")
-        || ct_low.contains("png")
-        || ticket.strip_fake_header;
+    let is_playlist_req = q.pl == Some(1) || lower_u.contains(".m3u8") || ct_low.contains("mpegurl");
+    let has_range_req = incoming.get(header::RANGE).is_some();
+    let might_transform = is_playlist_req
+        || (!has_range_req
+            && (lower_u.contains(".png") || ct_low.contains("png") || ticket.strip_fake_header));
 
     if might_transform {
         let final_url = resp.url().clone();
@@ -1874,11 +2224,7 @@ async fn handle_image(State(srv): State<ProxyServer>, Path(token): Path<String>)
 }
 
 async fn handle_tg_image(State(srv): State<ProxyServer>, Path(raw_ticket): Path<String>) -> Response {
-    let ticket = raw_ticket
-        .split('.')
-        .next()
-        .unwrap_or(&raw_ticket)
-        .to_string();
+    let ticket = raw_ticket.split('.').next().unwrap_or(&raw_ticket).to_string();
     let cache_key = format!("tgimg:{}", ticket);
     if let Some((ct, bytes)) = srv.image_cache.write().get(&cache_key) {
         return Response::builder()
@@ -1927,7 +2273,20 @@ async fn handle_tg_image(State(srv): State<ProxyServer>, Path(raw_ticket): Path<
         map: srv.image_in_flight.clone(),
         token: cache_key.clone(),
     };
-    let fetched = handler.fetch_image(ticket).await;
+    let fetched = match handler.fetch_image(ticket).await {
+        Ok((ct, bytes))
+            if is_heic_bytes(&bytes)
+                || ct.to_ascii_lowercase().contains("heic")
+                || ct.to_ascii_lowercase().contains("heif") =>
+        {
+            let raw = bytes.to_vec();
+            match tokio::task::spawn_blocking(move || transcode_heic_to_png(&raw)).await {
+                Ok(Ok(png)) => Ok(("image/png".to_string(), Bytes::from(png))),
+                _ => Ok((ct, bytes)),
+            }
+        }
+        other => other,
+    };
     if let Some(tx) = srv.image_in_flight.read().get(&cache_key) {
         let _ = tx.send(fetched.clone());
     }
@@ -1957,11 +2316,7 @@ async fn handle_tg_video(
     Path(raw_ticket): Path<String>,
     incoming: HeaderMap,
 ) -> Response {
-    let ticket = raw_ticket
-        .split('.')
-        .next()
-        .unwrap_or(&raw_ticket)
-        .to_string();
+    let ticket = raw_ticket.split('.').next().unwrap_or(&raw_ticket).to_string();
     let Some(handler) = srv.tg_handler.read().clone() else {
         return Response::builder()
             .status(StatusCode::SERVICE_UNAVAILABLE)
@@ -2175,6 +2530,26 @@ pub fn apply_xor_transform(data: &mut [u8], key: &[u8], max_bytes: Option<usize>
     for (i, b) in data[..n].iter_mut().enumerate() {
         *b ^= key[i % key.len()];
     }
+}
+
+pub fn decode_data_url_image(data: &[u8]) -> Option<(String, Vec<u8>)> {
+    let head_len = data.len().min(64);
+    let head = std::str::from_utf8(&data[..head_len]).ok()?;
+    let lower = head.to_ascii_lowercase();
+    let semi = lower.find(";base64,")?;
+    let mime = head[..semi]
+        .strip_prefix("data:")
+        .or_else(|| head[..semi].strip_prefix("DATA:"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("image/jpeg")
+        .to_string();
+    let payload = std::str::from_utf8(&data[(semi + 8)..]).ok()?;
+    let decoded = decode_bytes(payload, Some("base64")).ok()?;
+    if decoded.is_empty() {
+        return None;
+    }
+    Some((mime, decoded))
 }
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -2568,6 +2943,9 @@ seg001.m4s
         assert!(cover_pipeline_required(
             "https://pic.gwvoos.com/upload_01/upload/20260924/x.jpg?auth_key=1"
         ));
+        assert!(cover_pipeline_required(
+            "https://pic.hfdqcn.cn/upload_01/xiao/20261212/x.png?auth_key=1"
+        ));
         assert!(cover_pipeline_required("https://pic.drleao.cn/u/a.jpg"));
         assert!(cover_pipeline_required("https://p.qnlycc.cn/u/a.jpg"));
         assert!(cover_pipeline_required(
@@ -2575,6 +2953,17 @@ seg001.m4s
         ));
         assert!(!cover_pipeline_required("https://example.com/a.jpg"));
         assert!(!cover_pipeline_required(""));
+    }
+
+    #[test]
+    fn xor_data_url_transform_decodes_base64_jpeg() {
+        let mut raw = b"data:image/jpeg;base64,/9j/4AAQ".to_vec();
+        apply_xor_transform(&mut raw, &[0x12], Some(4096));
+        assert!(!raw.starts_with(b"data:image/"));
+        apply_xor_transform(&mut raw, &[0x12], Some(4096));
+        let (mime, img) = decode_data_url_image(&raw).expect("valid data url");
+        assert_eq!(mime, "image/jpeg");
+        assert_eq!(&img[..4], &[0xFF, 0xD8, 0xFF, 0xE0]);
     }
 
     /// 兜底解密必须和 iOS `CoverCrypto.aiKey/aiIV`、插件 coverTransformFor 用同一套 key 材料（无 padding）。
@@ -2587,5 +2976,144 @@ seg001.m4s
         assert_ne!(enc, plain);
         let dec = aes_crypt(false, "cbc", AI_COVER_KEY, Some(AI_COVER_IV), &enc, false).unwrap();
         assert_eq!(dec, plain);
+    }
+
+    #[test]
+    fn heic_covers_and_bytedance_dynamic_urls_route_through_proxy_as_png() {
+        assert!(cover_pipeline_required(
+            "https://p6-novel.byteimg.com/origin/novel-images/abc~tplv-noop.heic"
+        ));
+        assert!(cover_pipeline_required(
+            "https://p3-reading-sign.fqnovelpic.com/novel-pic/a~tplv-resize:225:0.heic?x-expires=1&x-signature=abc"
+        ));
+        assert!(cover_pipeline_required(
+            "https://p3-reading-sign.fqnovelpic.com/novel-pic/a~tplv-resize:225:0.image?lk3s=1"
+        ));
+        assert!(cover_pipeline_required(
+            "https://cdn.example.com/album/cover.HEIF?w=500"
+        ));
+        assert!(cover_pipeline_required(
+            "https://oss.example.com/a.jpg?x-oss-process=image/format,heic"
+        ));
+        assert!(!cover_pipeline_required(
+            "https://cdn.example.com/album/cover.png"
+        ));
+
+        assert_eq!(
+            heic_url_to_png_candidate("https://p6-novel.byteimg.com/origin/novel-images/abc~tplv-noop.heic")
+                .as_deref(),
+            Some("https://p6-novel.byteimg.com/origin/novel-images/abc~tplv-noop.png")
+        );
+        assert_eq!(
+            heic_url_to_png_candidate("https://p3-reading-sign.fqnovelpic.com/novel-pic/a~tplv-resize:225:0.heic?x-expires=1&x-signature=abc").as_deref(),
+            Some("https://p3-reading-sign.fqnovelpic.com/novel-pic/a~tplv-resize:225:0.png?x-expires=1&x-signature=abc")
+        );
+        assert_eq!(
+            heic_url_to_png_candidate("https://cdn.example.com/a.HEIF#v1").as_deref(),
+            Some("https://cdn.example.com/a.png#v1")
+        );
+        assert_eq!(
+            heic_url_to_png_candidate("https://oss.example.com/a.jpg?x-oss-process=image/format,heic")
+                .as_deref(),
+            Some("https://oss.example.com/a.jpg?x-oss-process=image/format,png")
+        );
+        assert_eq!(
+            heic_url_to_png_candidate("https://api.example.com/cover?id=1&format=heif").as_deref(),
+            Some("https://api.example.com/cover?id=1&format=png")
+        );
+        assert_eq!(heic_url_to_png_candidate("https://cdn.example.com/a.png"), None);
+
+        // ISO-BMFF HEIC/HEIF magic detection
+        let heic_magic = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic";
+        let mif1_magic = b"\x00\x00\x00\x18ftypmif1\x00\x00\x00\x00heic";
+        let png_magic = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR";
+        assert!(is_heic_bytes(heic_magic));
+        assert!(is_heic_bytes(mif1_magic));
+        assert!(!is_heic_bytes(png_magic));
+    }
+
+    #[tokio::test]
+    async fn proxy_prefers_png_for_heic_cover_and_falls_back_on_signed_403() {
+        let png_bytes: Vec<u8> = vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+        ];
+        let jpeg_bytes: Vec<u8> = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+        let png_for_up = png_bytes.clone();
+        let jpeg_for_up = jpeg_bytes.clone();
+
+        let upstream = Router::new()
+            .route(
+                "/cover~tplv-noop.png",
+                get({
+                    let body = png_for_up.clone();
+                    move |headers: HeaderMap| {
+                        let body = body.clone();
+                        async move {
+                            let accept = headers
+                                .get(header::ACCEPT)
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("");
+                            assert!(
+                                accept.contains("image/png") && !accept.contains("heic"),
+                                "expected non-HEIC image Accept header, got: {accept}"
+                            );
+                            Response::builder()
+                                .status(StatusCode::OK)
+                                .header(header::CONTENT_TYPE, "image/png")
+                                .body(Body::from(body))
+                                .unwrap()
+                        }
+                    }
+                }),
+            )
+            .route("/signed~tplv.png", get(|| async { StatusCode::FORBIDDEN }))
+            .route(
+                "/signed~tplv.heic",
+                get(move || {
+                    let body = jpeg_for_up.clone();
+                    async move {
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header(header::CONTENT_TYPE, "image/jpeg")
+                            .body(Body::from(body))
+                            .unwrap()
+                    }
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, upstream).await;
+        });
+
+        let srv = ProxyServer::start().await.unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        // 1) `.heic` cover URL automatically fetches `.png` variant and returns `image/png`
+        let img1 = srv.register_image(ProxyTicket {
+            url: format!("http://127.0.0.1:{}/cover~tplv-noop.heic", up_port),
+            format: "image".into(),
+            ..Default::default()
+        });
+        let r1 = http.get(&img1).send().await.unwrap();
+        assert_eq!(r1.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            r1.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("image/png")
+        );
+        assert_eq!(r1.bytes().await.unwrap().as_ref(), png_bytes.as_slice());
+
+        // 2) Signed `.heic` where `.png` returns 403 falls back cleanly to original URL
+        let img2 = srv.register_image(ProxyTicket {
+            url: format!("http://127.0.0.1:{}/signed~tplv.heic?x-signature=abc", up_port),
+            format: "image".into(),
+            ..Default::default()
+        });
+        let r2 = http.get(&img2).send().await.unwrap();
+        assert_eq!(r2.status(), reqwest::StatusCode::OK);
+        assert_eq!(r2.bytes().await.unwrap().as_ref(), jpeg_bytes.as_slice());
     }
 }

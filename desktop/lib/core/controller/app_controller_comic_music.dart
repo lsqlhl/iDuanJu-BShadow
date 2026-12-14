@@ -297,6 +297,7 @@ extension AppControllerComicMusicExt on AppController {
     musicSearchQuery = q;
     searchingMusic = true;
     notifyListeners();
+    unawaited(searchMusicPlaylists(q, pluginId: pluginId, limit: 12));
     try {
       final res = await core!.invoke('music.search', {
         'query': q,
@@ -310,6 +311,48 @@ extension AppControllerComicMusicExt on AppController {
     } finally {
       searchingMusic = false;
       notifyListeners();
+    }
+  }
+
+  Future<void> searchMusicPlaylists(
+    String query, {
+    String pluginId = '',
+    int limit = 18,
+  }) async {
+    final q = query.trim();
+    final gen = ++_musicPlaylistSearchGen;
+    if (q.isEmpty) {
+      musicPlaylistSearchQuery = '';
+      musicSearchPlaylists = [];
+      musicPlaylistSearchOnlineSources = 0;
+      searchingMusicPlaylists = false;
+      notifyListeners();
+      return;
+    }
+    if (core == null) return;
+    musicPlaylistSearchQuery = q;
+    searchingMusicPlaylists = true;
+    notifyListeners();
+    try {
+      final res = await core!.invoke('music.search_playlists', {
+        'query': q,
+        if (pluginId.isNotEmpty) 'pluginId': pluginId,
+        'limit': limit,
+      }) as Map<String, dynamic>;
+      if (gen != _musicPlaylistSearchGen) return;
+      musicSearchPlaylists = ((res['playlists'] as List?) ?? const [])
+          .map((e) => MusicPlaylist.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      musicPlaylistSearchOnlineSources =
+          (res['onlineSources'] as num?)?.toInt() ?? 0;
+    } catch (_) {
+      if (gen != _musicPlaylistSearchGen) return;
+      musicSearchPlaylists = [];
+    } finally {
+      if (gen == _musicPlaylistSearchGen) {
+        searchingMusicPlaylists = false;
+        notifyListeners();
+      }
     }
   }
 

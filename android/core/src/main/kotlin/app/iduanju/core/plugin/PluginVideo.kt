@@ -277,6 +277,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                     else -> "长视频"
                 }
             },
+            releaseTime = o.optLong("releaseTime", 0L),
             rating = o.optDouble("rating", 0.0).let { if (it.isNaN()) 0.0 else it },
             ratingCount = PluginOut.s(o.opt("ratingCount"), 40),
             hotText = PluginOut.s(o.opt("hotText"), 40),
@@ -313,9 +314,15 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         val streams = PluginOut.objs(o.opt("streams"), 12).mapIndexedNotNull { i, st ->
             val u = PluginOut.url(st.opt("url"))
             val url = runCatching { java.net.URI(u) }.getOrNull(); val host = url?.host
-            // Session-authorized playback URLs: allow any public HTTPS-443 CDN host returned by play()
-            // while enforcing strict scheme/port/credential/non-IP/public-DNS SSRF guards.
-            if (url == null || host == null || url.scheme != "https" || url.rawUserInfo != null || (url.port!=-1 && url.port!=443) || NetGuard.isIPLiteral(host) || (inst.host.fixture==null && NetGuard.resolvesToBlocked(host))) {
+            // Session-authorized playback URLs: allow any public HTTPS-443 CDN host (including public
+            // IP-literal nodes with valid IP TLS certs) while enforcing strict scheme/port/credential/
+            // non-private-IP/public-DNS SSRF guards.
+            val blocked = when {
+                url == null || host == null || url.scheme != "https" || url.rawUserInfo != null || (url.port != -1 && url.port != 443) -> true
+                NetGuard.isIPLiteral(host) -> NetGuard.isBlockedIP(host.trim('[', ']'))
+                else -> inst.host.fixture == null && NetGuard.resolvesToBlocked(host)
+            }
+            if (blocked) {
                 inst.host.log("✕ 丢弃非公网 HTTPS 的流地址 ${host ?: u.take(40)}"); return@mapIndexedNotNull null
             }
             val fmt = st.optString("format").ifEmpty { if (u.contains(".m3u8")) "hls" else "mp4" }
@@ -494,7 +501,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             }
             val out = ArrayList<HGDetailBlock>()
             for ((idx, item) in list.withIndex()) {
-                when (PluginOut.s(item.opt("type"), 20).lowercase()) {
+                when (val blockType = PluginOut.s(item.opt("type"), 20).lowercase()) {
                     "text" -> {
                         val rawText = (item.opt("text") as? String)?.trim()?.take(12000).orEmpty()
                         if (rawText.isEmpty() || ContentFilter.isBlocked(listOf(rawText))) continue
@@ -509,7 +516,8 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                         if (caption != null && ContentFilter.isBlocked(listOf(caption))) continue
                         out += HGDetailBlock.Image(id = "b$idx", url = ref, caption = caption)
                     }
-                    "video" -> {
+                    "video", "audio" -> {
+                        val isAudio = blockType == "audio"
                         val u = PluginOut.url(item.opt("url"))
                         val uri = runCatching { java.net.URI(u) }.getOrNull()
                         val host = uri?.host
@@ -517,11 +525,11 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                             (uri.port != -1 && uri.port != 443) || !hostAllowed(host) ||
                             (!skipDns && NetGuard.resolvesToBlocked(host))
                         ) {
-                            log("✕ 丢弃非公网或未授权的详情视频块 ${host ?: u.take(40)}")
+                            log("✕ 丢弃非公网或未授权的详情媒体块 ${host ?: u.take(40)}")
                             continue
                         }
                         val fmt = PluginOut.s(item.opt("format"), 16).lowercase().ifEmpty {
-                            if (u.lowercase().contains(".m3u8")) "hls" else "mp4"
+                            if (u.lowercase().contains(".m3u8")) "hls" else if (isAudio) "mp3" else "mp4"
                         }
                         val posterUrl = PluginOut.url(item.opt("poster"))
                         val posterRef = if (posterUrl.isNotEmpty()) {
@@ -537,14 +545,25 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                         }
                         val caption = PluginOut.s(item.opt("caption"), 300).ifEmpty { null }
                         if (caption != null && ContentFilter.isBlocked(listOf(caption))) continue
-                        out += HGDetailBlock.Video(
-                            id = "b$idx",
-                            url = u,
-                            format = fmt,
-                            poster = posterRef,
-                            headers = hdrs,
-                            caption = caption,
-                        )
+                        out += if (isAudio) {
+                            HGDetailBlock.Audio(
+                                id = "b$idx",
+                                url = u,
+                                format = fmt,
+                                poster = posterRef,
+                                headers = hdrs,
+                                caption = caption,
+                            )
+                        } else {
+                            HGDetailBlock.Video(
+                                id = "b$idx",
+                                url = u,
+                                format = fmt,
+                                poster = posterRef,
+                                headers = hdrs,
+                                caption = caption,
+                            )
+                        }
                     }
                 }
             }

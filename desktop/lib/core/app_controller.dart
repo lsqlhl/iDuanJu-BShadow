@@ -227,7 +227,7 @@ class AppController extends ChangeNotifier {
   List<AppReleaseInfo> releaseList = const [];
   bool isInstalledWindows = false;
   String? installingReleaseTag;
-  String get appVersion => (core?.appVersion.isNotEmpty ?? false) ? core!.appVersion : '1.0.22';
+  String get appVersion => (core?.appVersion.isNotEmpty ?? false) ? core!.appVersion : '1.0.30';
   final Map<String, Future<bool>> _inflightDomainAuth = {};
   final Map<String, DateTime> _deniedDomainAuthUntil = {};
   Future<void> _domainDialogSerial = Future.value();
@@ -278,6 +278,11 @@ class AppController extends ChangeNotifier {
   String currentLyricsSource = '';
   bool searchingMusic = false;
   String musicSearchQuery = '';
+  List<MusicPlaylist> musicSearchPlaylists = [];
+  String musicPlaylistSearchQuery = '';
+  bool searchingMusicPlaylists = false;
+  int musicPlaylistSearchOnlineSources = 0;
+  int _musicPlaylistSearchGen = 0;
   int musicSearchTrigger = 0;
   MusicTrack? pendingAlbumTrack;
   int musicAlbumTrigger = 0;

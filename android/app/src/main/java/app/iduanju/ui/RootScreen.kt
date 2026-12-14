@@ -604,7 +604,7 @@ fun RootScreen(initialRoute: String? = null) {
                         ) {
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                 app.iduanju.music.MusicMiniPlayerBar(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 14.dp),
                                 )
                             }
                         }
@@ -631,7 +631,7 @@ fun RootScreen(initialRoute: String? = null) {
                     ) {
                         CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                             app.iduanju.music.MusicMiniPlayerBar(
-                                modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
                             )
                         }
                     }

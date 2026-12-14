@@ -337,6 +337,15 @@ pub fn validate_manifest(m: &PluginManifest, files: &HashMap<String, String>) ->
             errs.push(format!("域名白名单格式无效：{}", d));
         }
     }
+    if let Some(ref pxy) = m.permissions.proxy {
+        let trimmed = pxy.trim();
+        if !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case("system")
+            && !trimmed.eq_ignore_ascii_case("direct")
+        {
+            errs.push(format!("permissions.proxy 只能是 system 或 direct：{}", trimmed));
+        }
+    }
     if compare_semver(&m.min_app_version, PLUGIN_COMPAT_VERSION) > 0 {
         errs.push(format!(
             "需要应用兼容版本 {} 或更高（当前 {}）",
@@ -399,6 +408,21 @@ mod path_tests {
         }))
         .unwrap();
         assert!(validate_manifest(&archive.manifest, &archive.files).is_empty());
+        assert!(!archive.manifest.permissions.prefers_direct());
+
+        archive.manifest.permissions.proxy = Some("direct".to_string());
+        assert!(archive.manifest.permissions.prefers_direct());
+        assert!(validate_manifest(&archive.manifest, &archive.files).is_empty());
+
+        archive.manifest.permissions.proxy = Some("system".to_string());
+        assert!(!archive.manifest.permissions.prefers_direct());
+        assert!(validate_manifest(&archive.manifest, &archive.files).is_empty());
+
+        archive.manifest.permissions.proxy = Some("socks5".to_string());
+        assert!(validate_manifest(&archive.manifest, &archive.files)
+            .iter()
+            .any(|e| e.contains("permissions.proxy")));
+        archive.manifest.permissions.proxy = None;
         for id in [
             "..",
             ".com.example",
