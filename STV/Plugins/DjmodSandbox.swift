@@ -245,7 +245,7 @@ final class DjmodRuntime: ObservableObject {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try plugin.script.write(to: dir.appendingPathComponent("main.js"), atomically: true, encoding: .utf8)
         let mdata = try JSONEncoder().encode(manifest)
-        try mdata.write(to: dir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try mdata.write(to: dir.appendingPathComponent("manifest.json"))
         let item = Installed(id: code, name: name, manifest: manifest, exported: Array(DjmodInstance.exports))
         installed.removeAll { $0.id == code }
         installed.append(item)
@@ -275,7 +275,7 @@ final class DjmodRuntime: ObservableObject {
         let manifestID = "djmod." + code.lowercased().trimmingCharacters(in: .alphanumerics.inverted)
         let dir = Self.workDir.appendingPathComponent(manifestID, isDirectory: true)
         let manifest = try PluginManifest.decode(try Data(contentsOf: dir.appendingPathComponent("manifest.json")))
-        let script = try String(contentsOf: dir.appendingPathComponent("main.js"), encoding: .utf8)
+        let script = String(decoding: try Data(contentsOf: dir.appendingPathComponent("main.js")), as: UTF8.self)
         let plugin = DjmodPlugin(id: code, name: manifest.name, filename: nil,
                                  hosts: manifest.permissions.http, script: script, rawManifest: [:])
         let inst = try DjmodInstance(plugin: plugin, dir: dir)
