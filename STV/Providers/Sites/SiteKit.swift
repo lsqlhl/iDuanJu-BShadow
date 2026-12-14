@@ -76,9 +76,10 @@ protocol SiteProvider: Sendable {
 
 enum Sites {
     static let builtinSites: [DramaSource] = []
-    /// Enabled video/shortdrama plugins + 采集站 (no built-in third-party sites).
-    static var all: [DramaSource] { PluginStore.videoSources() + CMSStore.sources() }
+    /// Enabled video/shortdrama plugins + 采集站 (no built-in third-party sites) + djmod 兼容层源。
+    static var all: [DramaSource] { PluginStore.videoSources() + CMSStore.sources() + DjmodRuntime.installedSources() }
     static func provider(_ s: DramaSource) -> SiteProvider? {
+        if s.djmodCode != nil { return DjmodVideoProvider(source: s) }
         if s.pluginID != nil { return JSVideoProvider(source: s) }
         if let k = s.cmsKey { return CMSStore.site(k).map { MacCMSProvider(source: s, site: $0) } }
         if let u = s.tvboxUID { return TVBoxProvider(source: s, uid: u) }

@@ -8,7 +8,8 @@ struct DramaSource: RawRepresentable, Hashable, Codable, Identifiable, Sendable 
     init?(rawValue: String) {
         guard rawValue == "legado" || Self.builtins.contains(where: { $0.rawValue == rawValue })
                 || (rawValue.hasPrefix("p.") && rawValue.count > 2) || (rawValue.hasPrefix("cms.") && rawValue.count > 4)
-                || (rawValue.hasPrefix("tvb.") && rawValue.count > 4) || (rawValue.hasPrefix("tvl.") && rawValue.count > 4) else { return nil }
+                || (rawValue.hasPrefix("tvb.") && rawValue.count > 4) || (rawValue.hasPrefix("tvl.") && rawValue.count > 4)
+                || (rawValue.hasPrefix("dj.") && rawValue.count > 3) else { return nil }
         self.rawValue = rawValue
     }
     private init(_ raw: String) { rawValue = raw }
@@ -31,11 +32,15 @@ struct DramaSource: RawRepresentable, Hashable, Codable, Identifiable, Sendable 
     static let builtins: [DramaSource] = [.hongguo, .huangguo, .jable, .missav, .hanime1, .supjav, .eporner, .xvideos, .xnxx, .pornhub, .youporn, .redtube, .hqporner, .telegram]
 
     static func plugin(_ id: String) -> DramaSource { DramaSource("p." + id) }
+    /// djmod 兼容层源（B 生态插件，运行于 DjmodSandbox）。
+    static func djmod(_ code: String) -> DramaSource { DramaSource("dj." + code) }
     static func cms(_ key: String) -> DramaSource { DramaSource("cms." + key) }
     static func tvbox(_ uid: String) -> DramaSource { DramaSource("tvb." + uid) }
     static func tvboxLive(_ uid: String) -> DramaSource { DramaSource("tvl." + uid) }
     /// JS plugin id when this is a plugin source.
     var pluginID: String? { rawValue.hasPrefix("p.") ? String(rawValue.dropFirst(2)) : nil }
+    /// djmod source code (B 生态插件) when this is a djmod source.
+    var djmodCode: String? { rawValue.hasPrefix("dj.") ? String(rawValue.dropFirst(3)) : nil }
     /// 苹果 CMS site key when this is a 采集站.
     var cmsKey: String? { rawValue.hasPrefix("cms.") ? String(rawValue.dropFirst(4)) : nil }
     /// TVBox 点播站点 uid (`TVBoxSite.uid`) when this is a TVBox VOD source.

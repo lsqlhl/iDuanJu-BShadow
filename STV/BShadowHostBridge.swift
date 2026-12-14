@@ -52,8 +52,18 @@ enum BShadowHostBridge {
         BShadowGate.bootstrap(host: hostInstance)
     }
 
-    /// 设置页入口常驻可见（总开关在页面内开启——避免"入口随开关消失"的鸡生蛋问题）。
-    static var settingsEntryVisible: Bool { true }
+    /// 沉浸式界面（B 风格首页）：独立于影子功能总开关的 UI 偏好，
+    /// 关闭 = A 经典首页。存于 bshadow.ui.immersive。
+    static var uiImmersive: Bool {
+        UserDefaults.standard.bool(forKey: "bshadow.ui.immersive")
+    }
+
+    static func setUIImmersive(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "bshadow.ui.immersive")
+    }
+
+    /// 沉浸式界面是否可用（至少装有一个可用片源才有意义）。
+    static var uiImmersiveAvailable: Bool { true }
 
     /// 设置页角标：显示已启用子功能数量。
     static var shadowBadge: String {
@@ -145,6 +155,7 @@ struct BShadowSettingsView: View {
     @State private var reserveOn = BShadowGate.shared.isEnabled("reservations")
     @State private var xiaozhiOn = BShadowGate.shared.isEnabled("xiaozhi")
     @State private var downloadsOn = BShadowGate.shared.isEnabled("downloads")
+    @State private var immersiveOn = BShadowHostBridge.uiImmersive
 
     var body: some View {
         Form {
@@ -185,6 +196,17 @@ struct BShadowSettingsView: View {
                         .onChange(of: xiaozhiOn) { n in BShadowGate.shared.setEnabled(n, for: "xiaozhi") }
                     if xiaozhiOn {
                         Text("需在宿主侧注入 Opus 编解码实现后方可通话。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section("界面") {
+                    Toggle("沉浸式首页（B 风格）", isOn: $immersiveOn)
+                        .onChange(of: immersiveOn) { _, n in
+                            BShadowHostBridge.setUIImmersive(n)
+                        }
+                    if immersiveOn {
+                        Text("全屏海报首页 + 源胶囊切换；关闭即恢复 A 经典首页。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }

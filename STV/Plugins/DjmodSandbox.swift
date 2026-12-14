@@ -197,6 +197,32 @@ final class DjmodRuntime: ObservableObject {
 
     private var instances: [String: DjmodInstance] = [:]
 
+    // 分类缓存 + 已安装快照（nonisolated：SiteKit.all 可能在任意线程调用）
+    private static let stateLock = NSLock()
+    private static var categoryCache: [String: [(id: String, name: String)]] = [:]
+    private static var installedCodes: [String] = []
+
+    /// SiteKit.all 用：已安装 djmod 源的 DramaSource 列表（线程安全、无 MainActor 依赖）。
+    nonisolated static func installedSources() -> [DramaSource] {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return installedCodes.map { DramaSource.djmod($0) }
+    }
+
+    nonisolated static func cachedCategories(_ code: String) -> [(id: String, name: String)] {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return categoryCache[code] ?? []
+    }
+
+    nonisolated static func cacheCategories(_ code: String, _ cats: [(id: String, name: String)]) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        categoryCache[code] = cats
+    }
+
+    nonisolated static func isInstalled(_ code: String) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return installedCodes.contains(code)
+    }
+
     nonisolated static var workDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return base.appendingPathComponent("BShadow/djmod", isDirectory: true)
@@ -218,6 +244,9 @@ final class DjmodRuntime: ObservableObject {
         let item = Installed(id: code, name: name, manifest: manifest, exported: Array(DjmodInstance.exports))
         installed.removeAll { $0.id == code }
         installed.append(item)
+        Self.stateLock.lock()
+        if !Self.installedCodes.contains(code) { Self.installedCodes.append(code) }
+        Self.stateLock.unlock()
         return item
     }
 

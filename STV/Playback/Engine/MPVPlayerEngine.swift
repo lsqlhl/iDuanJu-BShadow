@@ -328,6 +328,10 @@ final class MPVMetalView: UIView {
         setOpt("gpu-context", "moltenvk")
         setOpt("hwdec", "videotoolbox")
         setOpt("hwdec-codecs", "all")
+        // BShadow 影子：画质增强着色器（开关关闭时为 nil，零注入；多着色器用 mpv 的 ":" 分隔）
+        if let shaderOpt = BShadowHostBridge.enhancement?.mpvShaderOptionValue() {
+            setOpt("glsl-shaders", shaderOpt)
+        }
         // Enable native HDR / Dolby Vision colorspace hint (libdovi parses Profile 5/7/8 RPU).
         setOpt("target-colorspace-hint", "yes")
         setOpt("tone-mapping", "auto")

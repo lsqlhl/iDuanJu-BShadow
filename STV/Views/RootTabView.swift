@@ -107,7 +107,13 @@ struct RootTabView: View {
                     // desyncs on iOS 18/26 while keeping each visited tab's NavigationStack and scroll state alive.
                     ZStack {
                         let railInset: CGFloat = metrics.useRail ? metrics.railWidth : 0
-                        tabSlot(0, reserveBottomBar: !metrics.useRail, leadingRail: railInset) { HomeView() }
+                        tabSlot(0, reserveBottomBar: !metrics.useRail, leadingRail: railInset) {
+                            if BShadowHostBridge.uiImmersive {
+                                ImmersiveHomeView()
+                            } else {
+                                HomeView()
+                            }
+                        }
                         if gate.showTVBoxTab {
                             tabSlot(Self.tvboxTabId, reserveBottomBar: !metrics.useRail, leadingRail: railInset) { TVBoxHubView() }
                         }
