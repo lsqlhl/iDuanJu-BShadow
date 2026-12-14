@@ -130,7 +130,8 @@ extension View {
     }
     func routes() -> some View {
         navigationDestination(for: Route.self) { r in
-            switch r {
+            ZStack {
+                switch r {
             case .series(let s): DramaDetailView(series: s)
             case .board(let b): BoardListView(board: b)
             case .play(let s, let i): VerticalPlayerView(series: s, startIndex: i)
@@ -180,6 +181,7 @@ extension View {
             case .tvboxConfig: TVBoxConfigView()
             case .webdav: WebDAVSyncView()
             case .bshadow: BShadowSettingsView()
+            }
             }
             .toolbar(.hidden, for: .tabBar)
             .background(HideBottomBarHelper().frame(width: 0, height: 0).allowsHitTesting(false))
