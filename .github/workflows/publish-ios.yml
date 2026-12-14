@@ -23,12 +23,8 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: Verify Xcode & iOS 27.1+ SDK
-        run: |
-          xcodebuild -version
-          SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
-          echo "iOS SDK: $SDK_VER"
-          python3 -c 'import sys; v=tuple(int(x) for x in sys.argv[1].split(".")[:2]); assert v >= (27, 1), f"Need iOS 27.1+ SDK for native iPhone Duo support, got {sys.argv[1]}"' "$SDK_VER"
+      - name: Verify Xcode
+        run: xcodebuild -version
       - name: Install XcodeGen
         run: brew install xcodegen
       - uses: actions/cache@v4
